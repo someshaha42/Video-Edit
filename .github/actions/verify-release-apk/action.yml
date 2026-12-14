@@ -1,5 +1,5 @@
 name: "Verify & Package Signed Release APK"
-description: "Verifies APK signature with apksigner, renames with version metadata, generates SHA-256, and writes build summary."
+description: "Verifies APK signature with apksigner, renames with version metadata, generates SHA-256, and stages flat release files."
 
 inputs:
   apk-path:
@@ -43,11 +43,14 @@ outputs:
   apk-sha256:
     description: "SHA-256 checksum of signed APK"
     value: ${{ steps.verify.outputs.apk_sha256 }}
+  dist-dir:
+    description: "Flat directory containing staged APK/AAB/SHA256 files"
+    value: ${{ steps.verify.outputs.dist_dir }}
 
 runs:
   using: "composite"
   steps:
-    - name: "Verify APK signature & prepare versioned release output"
+    - name: "Verify APK signature & stage flat release files"
       id: verify
       shell: bash
       run: |
@@ -78,7 +81,6 @@ runs:
           VERSION_CODE="1"
         fi
 
-        APK_DIR=$(dirname "$RAW_APK")
         if [ "$SIGNING_MODE" = "ci-preview" ]; then
           SUFFIX="ci-preview-release"
           SIGNING_LABEL="Temporary CI Preview Key (Add GitHub Secrets for Play Store release)"
@@ -87,23 +89,26 @@ runs:
           SIGNING_LABEL="Production Upload Keystore (verified)"
         fi
 
+        DIST_DIR="${RUNNER_TEMP}/release-dist"
+        rm -rf "$DIST_DIR"
+        mkdir -p "$DIST_DIR"
+
         APK_FILE_NAME="RenderStudio-v${VERSION_NAME}-${VERSION_CODE}-${SUFFIX}.apk"
-        TARGET_APK="${APK_DIR}/${APK_FILE_NAME}"
+        TARGET_APK="${DIST_DIR}/${APK_FILE_NAME}"
+        cp "$RAW_APK" "$TARGET_APK"
 
-        if [ "$RAW_APK" != "$TARGET_APK" ]; then
-          mv "$RAW_APK" "$TARGET_APK"
-        fi
-
-        (cd "$APK_DIR" && sha256sum "$APK_FILE_NAME" > "${APK_FILE_NAME}.sha256")
-        APK_SHA256=$(awk '{print $1}' "${APK_DIR}/${APK_FILE_NAME}.sha256")
+        (cd "$DIST_DIR" && sha256sum "$APK_FILE_NAME" > "${APK_FILE_NAME}.sha256")
+        APK_SHA256=$(awk '{print $1}' "${DIST_DIR}/${APK_FILE_NAME}.sha256")
         APK_SIZE=$(du -h "$TARGET_APK" | awk '{print $1}')
 
         if [ "${{ inputs.include-aab }}" = "true" ] && [ -f "${{ inputs.aab-path }}" ]; then
-          AAB_DIR=$(dirname "${{ inputs.aab-path }}")
           AAB_FILE_NAME="RenderStudio-v${VERSION_NAME}-${VERSION_CODE}-${SUFFIX}.aab"
-          mv "${{ inputs.aab-path }}" "${AAB_DIR}/${AAB_FILE_NAME}"
-          (cd "$AAB_DIR" && sha256sum "$AAB_FILE_NAME" > "${AAB_FILE_NAME}.sha256")
+          cp "${{ inputs.aab-path }}" "${DIST_DIR}/${AAB_FILE_NAME}"
+          (cd "$DIST_DIR" && sha256sum "$AAB_FILE_NAME" > "${AAB_FILE_NAME}.sha256")
         fi
+
+        echo "Staged release files in ${DIST_DIR}:"
+        ls -lh "$DIST_DIR"
 
         ARTIFACT_NAME="RenderStudio-v${VERSION_NAME}-${VERSION_CODE}-${SUFFIX}"
         {
@@ -112,6 +117,7 @@ runs:
           echo "version_name=${VERSION_NAME}"
           echo "version_code=${VERSION_CODE}"
           echo "apk_sha256=${APK_SHA256}"
+          echo "dist_dir=${DIST_DIR}"
         } >> "$GITHUB_OUTPUT"
 
         {

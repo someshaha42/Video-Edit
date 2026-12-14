@@ -302,11 +302,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: ${{ steps.package.outputs.apk-artifact-name }}
-          path: |
-            app/build/outputs/apk/release/*.apk
-            app/build/outputs/apk/release/*.sha256
-            app/build/outputs/bundle/release/*.aab
-            app/build/outputs/bundle/release/*.sha256
+          path: ${{ steps.package.outputs.dist-dir }}/*
           retention-days: 14
           if-no-files-found: error
 
@@ -335,13 +331,23 @@ jobs:
           name: ${{ needs.build-and-verify.outputs.apk-artifact-name }}
           path: release-assets
 
-      - name: "Refresh rolling 'latest' release tag when applicable"
-        id: release_meta
+      - name: "Verify & Publish APK to GitHub Release"
         shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          echo "Downloaded release assets:"
+          find release-assets -type f -exec ls -lh {} +
+
+          APK_COUNT=$(find release-assets -type f -name '*.apk' | wc -l)
+          if [ "$APK_COUNT" -lt 1 ]; then
+            echo "::error::No .apk file found in downloaded release-assets; refusing to publish empty release."
+            exit 1
+          fi
+
+          mapfile -t ASSET_FILES < <(find release-assets -type f \( -name '*.apk' -o -name '*.aab' -o -name '*.sha256' \) | sort)
+
           TAG_NAME="${{ needs.build-and-verify.outputs.release_tag }}"
           if [ -z "$TAG_NAME" ]; then
             TAG_NAME="latest"
@@ -352,28 +358,23 @@ jobs:
             gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/latest" 2>/dev/null || true
           fi
 
+          VERSION_NAME="${{ needs.build-and-verify.outputs.version_name }}"
+          APK_NAME="${{ needs.build-and-verify.outputs.apk_file_name }}"
+          TITLE="RenderStudio v${VERSION_NAME} (Build #${{ github.run_number }})"
+
           if [ "${{ needs.build-and-verify.outputs.signing_mode }}" = "production" ]; then
-            IS_PRE="false"
-            NOTES="Signed with the repository production upload keystore."
+            NOTES="Signed Release APK: ${APK_NAME} (Production Upload Keystore)."
+            gh release create "$TAG_NAME" "${ASSET_FILES[@]}" \
+              --repo "${{ github.repository }}" \
+              --target "${{ github.sha }}" \
+              --title "$TITLE" \
+              --notes "$NOTES"
           else
-            IS_PRE="true"
-            NOTES="Signed with a temporary CI preview key for immediate testing and installation. Add KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD in Repository Secrets for persistent production signing."
+            NOTES="Signed Release APK: ${APK_NAME} (CI Preview Key — add KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD in Repository Secrets for production signing)."
+            gh release create "$TAG_NAME" "${ASSET_FILES[@]}" \
+              --repo "${{ github.repository }}" \
+              --target "${{ github.sha }}" \
+              --title "$TITLE" \
+              --notes "$NOTES" \
+              --prerelease
           fi
-
-          {
-            echo "tag_name=${TAG_NAME}"
-            echo "is_prerelease=${IS_PRE}"
-            echo "notes=${NOTES}"
-          } >> "$GITHUB_OUTPUT"
-
-      - name: "Create GitHub Release"
-        uses: softprops/action-gh-release@v2
-        with:
-          tag_name: ${{ steps.release_meta.outputs.tag_name }}
-          name: "RenderStudio v${{ needs.build-and-verify.outputs.version_name }} (${{ steps.release_meta.outputs.tag_name }})"
-          body: ${{ steps.release_meta.outputs.notes }}
-          generate_release_notes: true
-          draft: false
-          prerelease: ${{ steps.release_meta.outputs.is_prerelease == 'true' }}
-          files: |
-            release-assets/*
