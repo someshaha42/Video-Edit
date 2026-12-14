@@ -55,7 +55,7 @@ on:
         description: "Publish a GitHub Release with attached APK"
         type: boolean
         required: false
-        default: false
+        default: true
 
   workflow_call:
     inputs:
@@ -88,7 +88,7 @@ on:
         description: "Publish a GitHub Release with attached APK"
         type: boolean
         required: false
-        default: false
+        default: true
       release_tag:
         description: "Explicit tag name for GitHub Release"
         type: string
@@ -134,6 +134,7 @@ jobs:
       publish_release: ${{ steps.plan.outputs.publish_release }}
       release_tag: ${{ steps.plan.outputs.release_tag }}
       build_release_apk: ${{ steps.plan.outputs.build_release_apk }}
+      signing_mode: ${{ steps.signing.outputs.mode }}
 
     steps:
       - name: "Resolve build & test plan"
@@ -171,8 +172,8 @@ jobs:
               PUBLISH_RELEASE="true"
               RELEASE_TAG="${{ github.ref_name }}"
             else
-              PUBLISH_RELEASE="false"
-              RELEASE_TAG=""
+              PUBLISH_RELEASE="true"
+              RELEASE_TAG="latest"
             fi
           fi
 
@@ -221,7 +222,7 @@ jobs:
             fi
             echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
             echo "mode=production" >> "$GITHUB_OUTPUT"
-          elif [ "$SECRET_COUNT" -eq 0 ] && [ "${{ steps.plan.outputs.publish_release }}" != "true" ]; then
+          elif [ "$SECRET_COUNT" -eq 0 ] && [[ "${{ github.ref }}" != refs/tags/v* ]]; then
             echo "::warning::Signing secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are not set. Generating a temporary CI preview keystore so you can test and install this APK."
             TEMP_PASS=$(tr -d '-' < /proc/sys/kernel/random/uuid)
             echo "::add-mask::$TEMP_PASS"
@@ -334,13 +335,45 @@ jobs:
           name: ${{ needs.build-and-verify.outputs.apk-artifact-name }}
           path: release-assets
 
+      - name: "Refresh rolling 'latest' release tag when applicable"
+        id: release_meta
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          TAG_NAME="${{ needs.build-and-verify.outputs.release_tag }}"
+          if [ -z "$TAG_NAME" ]; then
+            TAG_NAME="latest"
+          fi
+
+          if [ "$TAG_NAME" = "latest" ]; then
+            gh release delete latest --repo "${{ github.repository }}" --yes 2>/dev/null || true
+            gh api -X DELETE "repos/${{ github.repository }}/git/refs/tags/latest" 2>/dev/null || true
+          fi
+
+          if [ "${{ needs.build-and-verify.outputs.signing_mode }}" = "production" ]; then
+            IS_PRE="false"
+            NOTES="Signed with the repository production upload keystore."
+          else
+            IS_PRE="true"
+            NOTES="Signed with a temporary CI preview key for immediate testing and installation. Add KEYSTORE_BASE64, STORE_PASSWORD, and KEY_PASSWORD in Repository Secrets for persistent production signing."
+          fi
+
+          {
+            echo "tag_name=${TAG_NAME}"
+            echo "is_prerelease=${IS_PRE}"
+            echo "notes=${NOTES}"
+          } >> "$GITHUB_OUTPUT"
+
       - name: "Create GitHub Release"
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ needs.build-and-verify.outputs.release_tag != '' && needs.build-and-verify.outputs.release_tag || format('v{0}-{1}', needs.build-and-verify.outputs.version_name, needs.build-and-verify.outputs.version_code) }}
-          name: "RenderStudio ${{ needs.build-and-verify.outputs.release_tag != '' && needs.build-and-verify.outputs.release_tag || format('v{0}', needs.build-and-verify.outputs.version_name) }}"
+          tag_name: ${{ steps.release_meta.outputs.tag_name }}
+          name: "RenderStudio v${{ needs.build-and-verify.outputs.version_name }} (${{ steps.release_meta.outputs.tag_name }})"
+          body: ${{ steps.release_meta.outputs.notes }}
           generate_release_notes: true
           draft: false
-          prerelease: false
+          prerelease: ${{ steps.release_meta.outputs.is_prerelease == 'true' }}
           files: |
             release-assets/*

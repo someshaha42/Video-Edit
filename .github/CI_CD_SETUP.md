@@ -2,14 +2,14 @@
 
 This repository uses a single, reusable, production-ready GitHub Actions workflow backed by modular composite actions:
 
-- `.github/workflows/ci-cd.yml` — Main & reusable workflow (`workflow_dispatch`, `workflow_call`, `push`, `pull_request`) that runs essential JVM unit tests, builds `:app:assembleRelease`, and uploads verified signed `.apk` artifacts.
+- `.github/workflows/ci-cd.yml` — Main & reusable workflow (`workflow_dispatch`, `workflow_call`, `push`, `pull_request`) that runs essential JVM unit tests, builds `:app:assembleRelease`, uploads APK artifacts, and publishes directly to **GitHub Releases**.
 - `.github/actions/setup-android-env/action.yml` — Reusable action for Temurin JDK 17, Gradle caching, `gradlew` permissions, and `debug.keystore` restoration.
 - `.github/actions/verify-release-apk/action.yml` — Reusable action for `apksigner` signature verification, versioned APK naming, and `.sha256` checksum generation.
 
-## Signing Behavior (Automatic Preview vs Production)
+## Automatic GitHub Release Behavior
 
-- **When GitHub Secrets are configured (`KEYSTORE_BASE64`, `STORE_PASSWORD`, `KEY_PASSWORD`)**: Signs with your persistent production upload keystore (`alias = upload`) and outputs `RenderStudio-v<version>-<code >-release.apk`.
-- **When Secrets are not yet added (non-tag `push` / `workflow_dispatch`)**: Automatically generates an ephemeral CI preview keystore in `$RUNNER_TEMP` so you immediately get an installable APK (`RenderStudio-v<version>-<code>-ci-preview-release.apk`) without blocking CI. **Official tag releases (`v*.*.*`) and GitHub Release publishing strictly require the 3 production secrets.**
+- **Pushes to `main` & Manual `Run workflow` (`workflow_dispatch`)**: Automatically runs essential unit tests, builds & verifies the signed Release APK, and publishes it directly to **GitHub Releases** under the rolling `latest` tag (as a `Pre-release` when using the temporary CI key, or full `Release` once production secrets are configured).
+- **Version Tags (`v*.*.*`)**: Strictly requires production signing secrets and publishes a permanent release under the pushed tag.
 
 ## Adding GitHub Repository Secrets (For Production / Play Store Signing)
 
