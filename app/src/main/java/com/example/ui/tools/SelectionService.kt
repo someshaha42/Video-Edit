@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,14 +19,14 @@ import androidx.compose.material.icons.filled.Flip
 import androidx.compose.material.icons.filled.OpenInFull
 import androidx.compose.material3.Icon
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
-import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
@@ -43,8 +44,8 @@ import kotlin.math.roundToInt
  * Interactive bounding box overlay with:
  * - 1-finger drag position (with Red Dashed Center Snap Guides)
  * - 2-finger pinch zoom & twist rotate (center locked)
- * - 4 corner handles: Delete (TL), Duplicate (TR), Horizontal Flip (BL), Proportional Resize (BR)
- * - Top & Right stretch dot handles
+ * - 4 corner handles: Delete (TL), Duplicate (TR), Horizontal Flip (BL), Proportional Diagonal Resize (BR)
+ * - Top vertical stretch & Right horizontal stretch cyan dot handles
  */
 @Composable
 fun SelectionServiceOverlay(
@@ -54,14 +55,16 @@ fun SelectionServiceOverlay(
     onDuplicateLayer: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val t = layer.transform
+    val currentTransform by rememberUpdatedState(layer.transform)
+    val onUpdate by rememberUpdatedState(onUpdateTransform)
+    val t = currentTransform
     val snapX = abs(t.offsetX) < 0.03f
     val snapY = abs(t.offsetY) < 0.03f
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val density = LocalDensity.current
-        val widthPx = with(density) { maxWidth.toPx() }
-        val heightPx = with(density) { maxHeight.toPx() }
+        val widthPx = with(density) { maxWidth.toPx() }.coerceAtLeast(1f)
+        val heightPx = with(density) { maxHeight.toPx() }.coerceAtLeast(1f)
 
         val boxWidthPx = (widthPx * 0.56f * t.scaleX).coerceIn(110f, widthPx * 0.96f)
         val boxHeightPx = (heightPx * 0.44f * t.scaleY).coerceIn(110f, heightPx * 0.96f)
@@ -106,19 +109,20 @@ fun SelectionServiceOverlay(
                 )
                 .graphicsLayer { rotationZ = t.rotationDeg }
                 .border(2.dp, EmeraldAccent)
-                .pointerInput(layer.id, t) {
+                .pointerInput(layer.id) {
                     detectTransformGestures { _, pan, zoom, rotation ->
-                        val nextOx = (t.offsetX + pan.x / (widthPx * 0.4f)).coerceIn(-1.2f, 1.2f)
-                        val nextOy = (t.offsetY + pan.y / (heightPx * 0.4f)).coerceIn(-1.2f, 1.2f)
-                        val snappedOx = if (abs(nextOx) < 0.025f && zoom == 1f) 0f else nextOx
-                        val snappedOy = if (abs(nextOy) < 0.025f && zoom == 1f) 0f else nextOy
-                        onUpdateTransform(
-                            t.copy(
+                        val cur = currentTransform
+                        val nextOx = (cur.offsetX + pan.x / (widthPx * 0.4f)).coerceIn(-1.2f, 1.2f)
+                        val nextOy = (cur.offsetY + pan.y / (heightPx * 0.4f)).coerceIn(-1.2f, 1.2f)
+                        val snappedOx = if (abs(nextOx) < 0.018f && zoom == 1f) 0f else nextOx
+                        val snappedOy = if (abs(nextOy) < 0.018f && zoom == 1f) 0f else nextOy
+                        onUpdate(
+                            cur.copy(
                                 offsetX = snappedOx,
                                 offsetY = snappedOy,
-                                scaleX = (t.scaleX * zoom).coerceIn(0.2f, 5f),
-                                scaleY = (t.scaleY * zoom).coerceIn(0.2f, 5f),
-                                rotationDeg = (t.rotationDeg + rotation) % 360f
+                                scaleX = (cur.scaleX * zoom).coerceIn(0.2f, 5f),
+                                scaleY = (cur.scaleY * zoom).coerceIn(0.2f, 5f),
+                                rotationDeg = (cur.rotationDeg + rotation) % 360f
                             )
                         )
                     }
@@ -130,7 +134,7 @@ fun SelectionServiceOverlay(
                 bgColor = Color(0xFFE53935),
                 modifier = Modifier
                     .align(Alignment.TopStart)
-                    .offset((-14).dp, (-14).dp)
+                    .offset((-15).dp, (-15).dp)
                     .testTag("selection_delete_handle"),
                 onClick = onDeleteLayer
             )
@@ -141,7 +145,7 @@ fun SelectionServiceOverlay(
                 bgColor = Color.White,
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .offset(14.dp, (-14).dp)
+                    .offset(15.dp, (-15).dp)
                     .testTag("selection_duplicate_handle"),
                 onClick = onDuplicateLayer
             )
@@ -152,46 +156,88 @@ fun SelectionServiceOverlay(
                 bgColor = Color.White,
                 modifier = Modifier
                     .align(Alignment.BottomStart)
-                    .offset((-14).dp, 14.dp)
+                    .offset((-15).dp, 15.dp)
                     .testTag("selection_flip_handle"),
-                onClick = { onUpdateTransform(t.copy(flipHorizontal = !t.flipHorizontal)) }
+                onClick = { onUpdate(currentTransform.copy(flipHorizontal = !currentTransform.flipHorizontal)) }
             )
 
-            // Bottom-Right: Proportional Resize step/drag
-            HandleIconButton(
-                icon = { Icon(Icons.Default.OpenInFull, contentDescription = "Resize", tint = Color.Black, modifier = Modifier.size(15.dp)) },
-                bgColor = EmeraldAccent,
+            // Bottom-Right: Proportional Diagonal Drag-to-Resize
+            Box(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
-                    .offset(14.dp, 14.dp)
-                    .testTag("selection_resize_handle"),
-                onClick = {
-                    val next = if (t.scaleX > 1.3f) 1f else 1.25f
-                    onUpdateTransform(t.copy(scaleX = next, scaleY = next))
-                }
-            )
+                    .offset(15.dp, 15.dp)
+                    .size(30.dp)
+                    .clip(CircleShape)
+                    .background(EmeraldAccent)
+                    .border(1.5.dp, Color.White, CircleShape)
+                    .testTag("selection_resize_handle")
+                    .pointerInput(layer.id) {
+                        detectDragGestures { change, drag ->
+                            change.consume()
+                            val cur = currentTransform
+                            val delta = ((drag.x + drag.y) / (widthPx * 0.45f))
+                            val ratio = if (cur.scaleX > 0.01f) cur.scaleY / cur.scaleX else 1f
+                            val nextSx = (cur.scaleX + delta).coerceIn(0.25f, 5f)
+                            val nextSy = (nextSx * ratio).coerceIn(0.25f, 5f)
+                            onUpdate(cur.copy(scaleX = nextSx, scaleY = nextSy))
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Icons.Default.OpenInFull, contentDescription = "Resize", tint = Color.Black, modifier = Modifier.size(15.dp))
+            }
 
-            // Top Stretch Dot
+            // Top Stretch Dot (32dp touch target wrapping cyan/white dot)
             Box(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .offset(y = (-6).dp)
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(EmeraldAccent)
-                    .border(1.5.dp, Color.White, CircleShape)
-            )
+                    .offset(y = (-16).dp)
+                    .size(32.dp)
+                    .testTag("selection_top_stretch_dot")
+                    .pointerInput(layer.id) {
+                        detectDragGestures { change, drag ->
+                            change.consume()
+                            val cur = currentTransform
+                            val nextSy = (cur.scaleY - (drag.y / (heightPx * 0.28f))).coerceIn(0.2f, 5f)
+                            onUpdate(cur.copy(scaleY = nextSy))
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF10C4F8))
+                        .border(2.dp, Color.White, CircleShape)
+                )
+            }
 
-            // Right Stretch Dot
+            // Right Stretch Dot (32dp touch target wrapping cyan/white dot)
             Box(
                 modifier = Modifier
                     .align(Alignment.CenterEnd)
-                    .offset(x = 6.dp)
-                    .size(12.dp)
-                    .clip(CircleShape)
-                    .background(EmeraldAccent)
-                    .border(1.5.dp, Color.White, CircleShape)
-            )
+                    .offset(x = 16.dp)
+                    .size(32.dp)
+                    .testTag("selection_right_stretch_dot")
+                    .pointerInput(layer.id) {
+                        detectDragGestures { change, drag ->
+                            change.consume()
+                            val cur = currentTransform
+                            val nextSx = (cur.scaleX + (drag.x / (widthPx * 0.32f))).coerceIn(0.2f, 5f)
+                            onUpdate(cur.copy(scaleX = nextSx))
+                        }
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(12.dp)
+                        .clip(CircleShape)
+                        .background(Color(0xFF10C4F8))
+                        .border(2.dp, Color.White, CircleShape)
+                )
+            }
         }
     }
 }
@@ -205,7 +251,7 @@ private fun HandleIconButton(
 ) {
     Box(
         modifier = modifier
-            .size(28.dp)
+            .size(30.dp)
             .clip(CircleShape)
             .background(bgColor)
             .border(1.5.dp, Color.Black.copy(alpha = 0.25f), CircleShape)

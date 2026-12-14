@@ -39,10 +39,18 @@ class VectorTextAtlasEngine(private val context: Context) {
     private var uTextColorLoc = -1
     private var uOutlineEnabledLoc = -1
     private var uOutlineColorLoc = -1
+    private var uOutlineSecondaryColorLoc = -1
+    private var uOutlineGradientModeLoc = -1
     private var uOutlineWidthLoc = -1
     private var uGlowEnabledLoc = -1
     private var uGlowColorLoc = -1
+    private var uGlowSecondaryColorLoc = -1
+    private var uGlowGradientModeLoc = -1
     private var uGlowSpreadLoc = -1
+    private var uIsObliquePassLoc = -1
+    private var uObliqueColorLoc = -1
+    private var uObliqueSecondaryColorLoc = -1
+    private var uObliqueGradientModeLoc = -1
 
     private val vao = IntArray(1)
     private val vbo = IntArray(1)
@@ -112,10 +120,18 @@ class VectorTextAtlasEngine(private val context: Context) {
         uTextColorLoc = GLES32.glGetUniformLocation(program, "uTextColor")
         uOutlineEnabledLoc = GLES32.glGetUniformLocation(program, "uOutlineEnabled")
         uOutlineColorLoc = GLES32.glGetUniformLocation(program, "uOutlineColor")
+        uOutlineSecondaryColorLoc = GLES32.glGetUniformLocation(program, "uOutlineSecondaryColor")
+        uOutlineGradientModeLoc = GLES32.glGetUniformLocation(program, "uOutlineGradientMode")
         uOutlineWidthLoc = GLES32.glGetUniformLocation(program, "uOutlineWidth")
         uGlowEnabledLoc = GLES32.glGetUniformLocation(program, "uGlowEnabled")
         uGlowColorLoc = GLES32.glGetUniformLocation(program, "uGlowColor")
+        uGlowSecondaryColorLoc = GLES32.glGetUniformLocation(program, "uGlowSecondaryColor")
+        uGlowGradientModeLoc = GLES32.glGetUniformLocation(program, "uGlowGradientMode")
         uGlowSpreadLoc = GLES32.glGetUniformLocation(program, "uGlowSpread")
+        uIsObliquePassLoc = GLES32.glGetUniformLocation(program, "uIsObliquePass")
+        uObliqueColorLoc = GLES32.glGetUniformLocation(program, "uObliqueColor")
+        uObliqueSecondaryColorLoc = GLES32.glGetUniformLocation(program, "uObliqueSecondaryColor")
+        uObliqueGradientModeLoc = GLES32.glGetUniformLocation(program, "uObliqueGradientMode")
 
         GLES32.glGenVertexArrays(1, vao, 0)
         GLES32.glGenBuffers(1, vbo, 0)
@@ -135,6 +151,23 @@ class VectorTextAtlasEngine(private val context: Context) {
         GLES32.glEnableVertexAttribArray(2)
         GLES32.glVertexAttribPointer(2, 1, GLES32.GL_FLOAT, false, byteStride, 16)
         GLES32.glBindVertexArray(0)
+    }
+
+    private val obliqueMvp = FloatArray(16)
+    private val obliqueOffsetMat = FloatArray(16)
+
+    fun measureTextBoxHalfSize(config: TextLayerConfig): Pair<Float, Float> {
+        val formattedText = when (config.textCase) {
+            TextCaseOption.UPPER -> config.text.uppercase()
+            TextCaseOption.LOWER -> config.text.lowercase()
+            TextCaseOption.TITLE -> config.text
+        }
+        val cacheKey = "${formattedText}|${config.fontId}|${config.fontPath}|${config.emojiFontPath}|" +
+            "${config.isItalic}|${config.isUnderline}|${config.align}|${config.lineSpacing}|${config.letterSpacing}"
+        val cached = atlasCache[cacheKey] ?: return 0.35f to 0.14f
+        val scale = (config.fontSizeSp / 48f).coerceIn(0.25f, 4.0f) * 0.0022f
+        return (cached.totalWidth * 0.5f * scale).coerceAtLeast(0.12f) to
+            (cached.totalHeight * 0.5f * scale).coerceAtLeast(0.08f)
     }
 
     fun drawTextLayer(
@@ -184,7 +217,6 @@ class VectorTextAtlasEngine(private val context: Context) {
         }
 
         GLES32.glUseProgram(program)
-        GLES32.glUniformMatrix4fv(uMvpLoc, 1, false, mvpMatrix, 0)
 
         GLES32.glActiveTexture(GLES32.GL_TEXTURE0)
         GLES32.glBindTexture(GLES32.GL_TEXTURE_2D, cached.sdfTextureId)
@@ -205,25 +237,49 @@ class VectorTextAtlasEngine(private val context: Context) {
 
         GLES32.glUniform1i(uOutlineEnabledLoc, if (effects.outlineEnabled) 1 else 0)
         val oc = effects.outlineColor.primaryColorArgb
+        val oc2 = effects.outlineColor.secondaryColorArgb
         GLES32.glUniform4f(
             uOutlineColorLoc,
-            Color.red(oc) / 255f,
-            Color.green(oc) / 255f,
-            Color.blue(oc) / 255f,
+            Color.red(oc) / 255f, Color.green(oc) / 255f, Color.blue(oc) / 255f,
             effects.outlineColor.opacity * layerOpacity
         )
+        GLES32.glUniform4f(
+            uOutlineSecondaryColorLoc,
+            Color.red(oc2) / 255f, Color.green(oc2) / 255f, Color.blue(oc2) / 255f,
+            effects.outlineColor.opacity * layerOpacity
+        )
+        GLES32.glUniform1i(uOutlineGradientModeLoc, effects.outlineColor.mode.ordinal)
         GLES32.glUniform1f(uOutlineWidthLoc, effects.outlineWeight)
 
         GLES32.glUniform1i(uGlowEnabledLoc, if (effects.glowEnabled) 1 else 0)
         val gc = effects.glowColor.primaryColorArgb
+        val gc2 = effects.glowColor.secondaryColorArgb
         GLES32.glUniform4f(
             uGlowColorLoc,
-            Color.red(gc) / 255f,
-            Color.green(gc) / 255f,
-            Color.blue(gc) / 255f,
+            Color.red(gc) / 255f, Color.green(gc) / 255f, Color.blue(gc) / 255f,
             effects.glowColor.opacity * layerOpacity
         )
+        GLES32.glUniform4f(
+            uGlowSecondaryColorLoc,
+            Color.red(gc2) / 255f, Color.green(gc2) / 255f, Color.blue(gc2) / 255f,
+            effects.glowColor.opacity * layerOpacity
+        )
+        GLES32.glUniform1i(uGlowGradientModeLoc, effects.glowColor.mode.ordinal)
         GLES32.glUniform1f(uGlowSpreadLoc, effects.glowSpread)
+
+        val obc = effects.obliqueColor.primaryColorArgb
+        val obc2 = effects.obliqueColor.secondaryColorArgb
+        GLES32.glUniform4f(
+            uObliqueColorLoc,
+            Color.red(obc) / 255f, Color.green(obc) / 255f, Color.blue(obc) / 255f,
+            effects.obliqueColor.opacity * layerOpacity
+        )
+        GLES32.glUniform4f(
+            uObliqueSecondaryColorLoc,
+            Color.red(obc2) / 255f, Color.green(obc2) / 255f, Color.blue(obc2) / 255f,
+            effects.obliqueColor.opacity * layerOpacity
+        )
+        GLES32.glUniform1i(uObliqueGradientModeLoc, effects.obliqueColor.mode.ordinal)
 
         vertexBuffer.clear()
         vertexBuffer.put(vertexData, 0, quadCount * 4 * floatsPerVertex)
@@ -232,6 +288,27 @@ class VectorTextAtlasEngine(private val context: Context) {
         GLES32.glBindVertexArray(vao[0])
         GLES32.glBindBuffer(GLES32.GL_ARRAY_BUFFER, vbo[0])
         GLES32.glBufferSubData(GLES32.GL_ARRAY_BUFFER, 0, quadCount * 4 * floatsPerVertex * 4, vertexBuffer)
+
+        // Optional multi-step 3D Oblique extrusion pass behind text
+        if (effects.obliqueEnabled && effects.obliqueDepth > 0.1f) {
+            GLES32.glUniform1i(uIsObliquePassLoc, 1)
+            val rad = Math.toRadians(effects.obliqueAngleDeg.toDouble())
+            val dirX = kotlin.math.cos(rad).toFloat()
+            val dirY = kotlin.math.sin(rad).toFloat()
+            val steps = effects.obliqueDepth.toInt().coerceIn(2, 16)
+            for (s in steps downTo 1) {
+                val dist = s * 0.0055f
+                android.opengl.Matrix.setIdentityM(obliqueOffsetMat, 0)
+                android.opengl.Matrix.translateM(obliqueOffsetMat, 0, dirX * dist, -dirY * dist, 0f)
+                android.opengl.Matrix.multiplyMM(obliqueMvp, 0, mvpMatrix, 0, obliqueOffsetMat, 0)
+                GLES32.glUniformMatrix4fv(uMvpLoc, 1, false, obliqueMvp, 0)
+                GLES32.glDrawElements(GLES32.GL_TRIANGLES, quadCount * 6, GLES32.GL_UNSIGNED_SHORT, 0)
+            }
+        }
+
+        // Foreground SDF pass
+        GLES32.glUniform1i(uIsObliquePassLoc, 0)
+        GLES32.glUniformMatrix4fv(uMvpLoc, 1, false, mvpMatrix, 0)
         GLES32.glDrawElements(GLES32.GL_TRIANGLES, quadCount * 6, GLES32.GL_UNSIGNED_SHORT, 0)
         GLES32.glBindVertexArray(0)
     }

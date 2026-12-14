@@ -251,12 +251,15 @@ object ProjectRepository {
         put("gs", JSONObject().apply {
             put("en", l.greenScreen.enabled)
             put("kc", l.greenScreen.keyColorArgb)
+            l.greenScreen.secondaryKeyColorArgb?.let { put("skc", it) }
             put("tol", l.greenScreen.tolerance.toDouble())
             put("fth", l.greenScreen.edgeFeather.toDouble())
             put("chk", l.greenScreen.edgeChoke.toDouble())
             put("dsp", l.greenScreen.deSpill.toDouble())
             put("cm", l.greenScreen.colorMatch.toDouble())
             put("pm", l.greenScreen.previewMode.name)
+            put("rx", l.greenScreen.reticleX.toDouble())
+            put("ry", l.greenScreen.reticleY.toDouble())
         })
         put("crop", JSONObject().apply {
             put("l", l.crop.left.toDouble())
@@ -346,21 +349,47 @@ object ProjectRepository {
             put("rot", l.mosaic.rotationDeg.toDouble())
             put("int", l.mosaic.intensity.toDouble())
             put("op", l.mosaic.opacity.toDouble())
+            put("bm", l.mosaic.isBrushMode)
+            put("bst", strokesToJsonArray(l.mosaic.brushStrokes))
+        })
+        put("eraser", JSONObject().apply {
+            put("inv", l.eraserMask.inverted)
+            put("st", JSONArray().apply {
+                l.eraserMask.strokes.forEach { st ->
+                    put(JSONObject().apply {
+                        put("sz", st.size.toDouble())
+                        put("op", st.opacity.toDouble())
+                        put("hd", st.hardness.toDouble())
+                        put("res", st.isRestore)
+                        put("pts", JSONArray().apply {
+                            st.points.forEach { (px, py) ->
+                                put(JSONObject().apply {
+                                    put("x", px.toDouble())
+                                    put("y", py.toDouble())
+                                })
+                            }
+                        })
+                    })
+                }
+            })
         })
         put("effects", JSONObject().apply {
             put("obEn", l.effects.obliqueEnabled)
             put("obD", l.effects.obliqueDepth.toDouble())
             put("obA", l.effects.obliqueAngleDeg.toDouble())
+            put("obC", colorSpecToJson(l.effects.obliqueColor))
             put("olEn", l.effects.outlineEnabled)
             put("olW", l.effects.outlineWeight.toDouble())
-            put("olC", l.effects.outlineColor.primaryColorArgb)
+            put("olC", colorSpecToJson(l.effects.outlineColor))
             put("glEn", l.effects.glowEnabled)
             put("glS", l.effects.glowSpread.toDouble())
-            put("glC", l.effects.glowColor.primaryColorArgb)
+            put("glSz", l.effects.glowSize.toDouble())
+            put("glC", colorSpecToJson(l.effects.glowColor))
             put("bgEn", l.effects.backgroundEnabled)
             put("bgT", l.effects.backgroundType)
             put("bgR", l.effects.backgroundCornerRadius.toDouble())
-            put("bgC", l.effects.backgroundColor.primaryColorArgb)
+            put("bgSz", l.effects.backgroundSize.toDouble())
+            put("bgC", colorSpecToJson(l.effects.backgroundColor))
         })
         l.textConfig?.let { tc ->
             put("text", JSONObject().apply {
@@ -378,27 +407,77 @@ object ProjectRepository {
                 put("col", tc.textColorArgb)
             })
         }
-        put("strokes", JSONArray().apply {
-            l.drawingStrokes.forEach { st ->
-                put(JSONObject().apply {
-                    put("id", st.id)
-                    put("col", st.colorArgb)
-                    put("th", st.thickness.toDouble())
-                    put("op", st.opacity.toDouble())
-                    put("hd", st.hardness.toDouble())
-                    put("sb", st.stabilizer.toDouble())
-                    put("sy", st.style.name)
-                    put("pts", JSONArray().apply {
-                        st.points.forEach { pt ->
-                            put(JSONObject().apply {
-                                put("x", pt.x.toDouble())
-                                put("y", pt.y.toDouble())
-                            })
-                        }
-                    })
+        put("strokes", strokesToJsonArray(l.drawingStrokes))
+    }
+
+    private fun colorSpecToJson(c: ColorSpec): JSONObject = JSONObject().apply {
+        put("m", c.mode.name)
+        put("p", c.primaryColorArgb)
+        put("s", c.secondaryColorArgb)
+        put("op", c.opacity.toDouble())
+    }
+
+    private fun colorSpecFromOpt(o: JSONObject, key: String, fallback: ColorSpec): ColorSpec {
+        val obj = o.optJSONObject(key)
+        if (obj != null) {
+            return ColorSpec(
+                mode = runCatching { ColorFillMode.valueOf(obj.optString("m", ColorFillMode.SOLID.name)) }
+                    .getOrDefault(ColorFillMode.SOLID),
+                primaryColorArgb = obj.optInt("p", fallback.primaryColorArgb),
+                secondaryColorArgb = obj.optInt("s", fallback.secondaryColorArgb),
+                opacity = obj.optDouble("op", fallback.opacity.toDouble()).toFloat()
+            )
+        }
+        return if (o.has(key)) fallback.copy(primaryColorArgb = o.optInt(key, fallback.primaryColorArgb)) else fallback
+    }
+
+    private fun strokesToJsonArray(strokes: List<DrawingStroke>): JSONArray = JSONArray().apply {
+        strokes.forEach { st ->
+            put(JSONObject().apply {
+                put("id", st.id)
+                put("col", st.colorArgb)
+                put("th", st.thickness.toDouble())
+                put("op", st.opacity.toDouble())
+                put("hd", st.hardness.toDouble())
+                put("sb", st.stabilizer.toDouble())
+                put("sy", st.style.name)
+                put("pts", JSONArray().apply {
+                    st.points.forEach { pt ->
+                        put(JSONObject().apply {
+                            put("x", pt.x.toDouble())
+                            put("y", pt.y.toDouble())
+                            put("pr", pt.pressure.toDouble())
+                        })
+                    }
                 })
+            })
+        }
+    }
+
+    private fun strokesFromJsonArray(arr: JSONArray?): List<DrawingStroke> {
+        if (arr == null) return emptyList()
+        return (0 until arr.length()).map { i ->
+            val s = arr.getJSONObject(i)
+            val ptsArr = s.optJSONArray("pts") ?: JSONArray()
+            val pts = (0 until ptsArr.length()).map { j ->
+                val pt = ptsArr.getJSONObject(j)
+                SplinePoint(
+                    pt.getDouble("x").toFloat(),
+                    pt.getDouble("y").toFloat(),
+                    pt.optDouble("pr", 1.0).toFloat()
+                )
             }
-        })
+            DrawingStroke(
+                id = s.getString("id"),
+                points = pts,
+                colorArgb = s.getInt("col"),
+                thickness = s.getDouble("th").toFloat(),
+                opacity = s.getDouble("op").toFloat(),
+                hardness = s.getDouble("hd").toFloat(),
+                stabilizer = s.getDouble("sb").toFloat(),
+                style = BrushStyle.valueOf(s.optString("sy", BrushStyle.SOLID.name))
+            )
+        }
     }
 
     private fun layerFromJson(o: JSONObject): StudioLayer {
@@ -437,12 +516,15 @@ object ProjectRepository {
         val gs = if (gsObj != null) GreenScreenParams(
             enabled = gsObj.optBoolean("en", false),
             keyColorArgb = gsObj.optInt("kc", 0xFF1DB954.toInt()),
+            secondaryKeyColorArgb = if (gsObj.has("skc")) gsObj.optInt("skc") else null,
             tolerance = gsObj.optDouble("tol", 0.35).toFloat(),
             edgeFeather = gsObj.optDouble("fth", 0.25).toFloat(),
             edgeChoke = gsObj.optDouble("chk", -0.15).toFloat(),
             deSpill = gsObj.optDouble("dsp", 0.78).toFloat(),
             colorMatch = gsObj.optDouble("cm", 0.42).toFloat(),
-            previewMode = GreenScreenPreviewMode.valueOf(gsObj.optString("pm", GreenScreenPreviewMode.FINAL.name))
+            previewMode = GreenScreenPreviewMode.valueOf(gsObj.optString("pm", GreenScreenPreviewMode.FINAL.name)),
+            reticleX = gsObj.optDouble("rx", 0.75).toFloat(),
+            reticleY = gsObj.optDouble("ry", 0.28).toFloat()
         ) else GreenScreenParams()
 
         val cpObj = o.optJSONObject("crop")
@@ -556,25 +638,52 @@ object ProjectRepository {
             height = moObj.optDouble("h", 0.35).toFloat(),
             rotationDeg = moObj.optDouble("rot", 0.0).toFloat(),
             intensity = moObj.optDouble("int", 0.65).toFloat(),
-            opacity = moObj.optDouble("op", 1.0).toFloat()
+            opacity = moObj.optDouble("op", 1.0).toFloat(),
+            isBrushMode = moObj.optBoolean("bm", false),
+            brushStrokes = strokesFromJsonArray(moObj.optJSONArray("bst"))
         ) else MosaicParams()
 
+        val erObj = o.optJSONObject("eraser")
+        val eraserMask = if (erObj != null) {
+            val stArr = erObj.optJSONArray("st") ?: JSONArray()
+            val erStrokes = (0 until stArr.length()).map { idx ->
+                val e = stArr.getJSONObject(idx)
+                val ptsArr = e.optJSONArray("pts") ?: JSONArray()
+                val pts = (0 until ptsArr.length()).map { j ->
+                    val pt = ptsArr.getJSONObject(j)
+                    pt.getDouble("x").toFloat() to pt.getDouble("y").toFloat()
+                }
+                EraserStroke(
+                    points = pts,
+                    size = e.optDouble("sz", 68.0).toFloat(),
+                    opacity = e.optDouble("op", 1.0).toFloat(),
+                    hardness = e.optDouble("hd", 0.53).toFloat(),
+                    isRestore = e.optBoolean("res", false)
+                )
+            }
+            EraserMaskParams(strokes = erStrokes, inverted = erObj.optBoolean("inv", false))
+        } else EraserMaskParams()
+
         val efObj = o.optJSONObject("effects")
+        val defaultsEf = EffectParams()
         val effects = if (efObj != null) EffectParams(
             obliqueEnabled = efObj.optBoolean("obEn", false),
             obliqueDepth = efObj.optDouble("obD", 3.0).toFloat(),
             obliqueAngleDeg = efObj.optDouble("obA", 178.0).toFloat(),
+            obliqueColor = colorSpecFromOpt(efObj, "obC", defaultsEf.obliqueColor),
             outlineEnabled = efObj.optBoolean("olEn", false),
             outlineWeight = efObj.optDouble("olW", 9.0).toFloat(),
-            outlineColor = ColorSpec(primaryColorArgb = efObj.optInt("olC", 0xFFFFFFFF.toInt())),
+            outlineColor = colorSpecFromOpt(efObj, "olC", defaultsEf.outlineColor),
             glowEnabled = efObj.optBoolean("glEn", false),
             glowSpread = efObj.optDouble("glS", 14.0).toFloat(),
-            glowColor = ColorSpec(primaryColorArgb = efObj.optInt("glC", 0xFF00E5A3.toInt())),
+            glowSize = efObj.optDouble("glSz", 16.0).toFloat(),
+            glowColor = colorSpecFromOpt(efObj, "glC", defaultsEf.glowColor),
             backgroundEnabled = efObj.optBoolean("bgEn", false),
             backgroundType = efObj.optInt("bgT", 1),
             backgroundCornerRadius = efObj.optDouble("bgR", 12.0).toFloat(),
-            backgroundColor = ColorSpec(primaryColorArgb = efObj.optInt("bgC", 0xFF151923.toInt()))
-        ) else EffectParams()
+            backgroundSize = efObj.optDouble("bgSz", 16.0).toFloat(),
+            backgroundColor = colorSpecFromOpt(efObj, "bgC", defaultsEf.backgroundColor)
+        ) else defaultsEf
 
         val tcObj = o.optJSONObject("text")
         val textConfig = if (tcObj != null) TextLayerConfig(
@@ -592,25 +701,7 @@ object ProjectRepository {
             textColorArgb = tcObj.optInt("col", 0xFFFFFFFF.toInt())
         ) else null
 
-        val stArr = o.optJSONArray("strokes") ?: JSONArray()
-        val strokes = (0 until stArr.length()).map { i ->
-            val s = stArr.getJSONObject(i)
-            val ptsArr = s.optJSONArray("pts") ?: JSONArray()
-            val pts = (0 until ptsArr.length()).map { j ->
-                val pt = ptsArr.getJSONObject(j)
-                SplinePoint(pt.getDouble("x").toFloat(), pt.getDouble("y").toFloat())
-            }
-            DrawingStroke(
-                id = s.getString("id"),
-                points = pts,
-                colorArgb = s.getInt("col"),
-                thickness = s.getDouble("th").toFloat(),
-                opacity = s.getDouble("op").toFloat(),
-                hardness = s.getDouble("hd").toFloat(),
-                stabilizer = s.getDouble("sb").toFloat(),
-                style = BrushStyle.valueOf(s.optString("sy", BrushStyle.SOLID.name))
-            )
-        }
+        val strokes = strokesFromJsonArray(o.optJSONArray("strokes"))
 
         return StudioLayer(
             id = o.getString("id"),
@@ -637,6 +728,7 @@ object ProjectRepository {
             speed = speed,
             perspective = persp,
             textureOverlay = texOverlay,
+            eraserMask = eraserMask,
             textConfig = textConfig,
             drawingStrokes = strokes
         )

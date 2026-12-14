@@ -34,7 +34,7 @@ fun SortServiceSheet(
 ) {
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface
+        containerColor = androidx.compose.ui.graphics.Color.White
     ) {
         Column(
             modifier = Modifier
@@ -45,7 +45,7 @@ fun SortServiceSheet(
             Text(
                 text = "Sort by",
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                color = androidx.compose.ui.graphics.Color(0xFF6B7280),
                 modifier = Modifier.padding(bottom = 12.dp)
             )
             SortOption.entries.forEach { option ->
@@ -63,7 +63,7 @@ fun SortServiceSheet(
                     Text(
                         text = option.label,
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurface,
+                        color = androidx.compose.ui.graphics.Color(0xFF141824),
                         modifier = Modifier.weight(1f)
                     )
                     RadioButton(
@@ -73,7 +73,8 @@ fun SortServiceSheet(
                             onDismiss()
                         },
                         colors = RadioButtonDefaults.colors(
-                            selectedColor = MaterialTheme.colorScheme.primary
+                            selectedColor = androidx.compose.ui.graphics.Color(0xFF141824),
+                            unselectedColor = androidx.compose.ui.graphics.Color(0xFF9CA3AF)
                         )
                     )
                 }

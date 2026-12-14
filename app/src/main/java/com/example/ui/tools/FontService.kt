@@ -3,10 +3,8 @@ package com.example.ui.tools
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -26,7 +24,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -36,6 +34,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.example.data.FontRepository
 import com.example.model.FontItem
@@ -43,7 +42,7 @@ import com.example.ui.theme.EmeraldAccent
 
 /**
  * FontService.kt (Page 12)
- * Font selector supporting bundled TTFs + custom imported TTF/OTF & Apple/JoyPixels Color Emoji TTFs.
+ * Centered font showcase rendered in each actual Typeface + right sidebar (RECENT / import / MY FONTS).
  */
 @Composable
 fun FontServicePanel(
@@ -55,7 +54,7 @@ fun FontServicePanel(
     onClose: () -> Unit
 ) {
     val context = LocalContext.current
-    var filterTab by remember { mutableStateOf(0) } // 0=All, 1=Recent, 2=My Fonts
+    var filterTab by remember { mutableIntStateOf(0) } // 0=All, 1=Recent, 2=My Fonts
 
     val shown = remember(fonts, filterTab) {
         when (filterTab) {
@@ -68,11 +67,12 @@ fun FontServicePanel(
     Column(
         modifier = Modifier
             .fillMaxWidth()
+            .background(Color(0xFF222428))
             .padding(14.dp),
-        verticalArrangement = Arrangement.spacedBy(10.dp)
+        verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text("Font Service (TTF & Emoji)", style = MaterialTheme.typography.titleMedium, modifier = Modifier.weight(1f))
+            Text("Font", style = MaterialTheme.typography.titleMedium, color = Color.White, modifier = Modifier.weight(1f))
             IconButton(onClick = onClose, modifier = Modifier.testTag("font_done_button")) {
                 Icon(Icons.Default.Check, contentDescription = "Done", tint = EmeraldAccent)
             }
@@ -80,13 +80,14 @@ fun FontServicePanel(
 
         Row(
             modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
+            horizontalArrangement = Arrangement.spacedBy(10.dp),
+            verticalAlignment = Alignment.Top
         ) {
             LazyColumn(
                 modifier = Modifier
                     .weight(1f)
-                    .heightIn(max = 240.dp),
-                verticalArrangement = Arrangement.spacedBy(6.dp)
+                    .heightIn(max = 260.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
             ) {
                 items(shown, key = { it.id }) { font ->
                     val tf = remember(font.id, font.filePath) {
@@ -97,24 +98,24 @@ fun FontServicePanel(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(if (sel) EmeraldAccent.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant)
+                            .background(if (sel) Color.White.copy(alpha = 0.1f) else Color.Transparent)
                             .clickable { onSelectFont(font) }
-                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                            .padding(horizontal = 10.dp, vertical = 10.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = font.displayName + if (font.isEmojiFont) " (Emoji TTF)" else "",
-                                fontFamily = FontFamily(tf),
-                                style = MaterialTheme.typography.titleMedium,
-                                color = if (sel) EmeraldAccent else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
+                        Text(
+                            text = font.displayName + if (font.isEmojiFont) " (Emoji)" else "",
+                            fontFamily = FontFamily(tf),
+                            style = MaterialTheme.typography.titleLarge,
+                            color = if (sel) EmeraldAccent else Color.White,
+                            textAlign = TextAlign.Center,
+                            modifier = Modifier.weight(1f)
+                        )
                         IconButton(onClick = { onToggleFavorite(font.id) }, modifier = Modifier.size(28.dp)) {
                             Icon(
                                 if (font.isFavorite) Icons.Default.Star else Icons.Default.StarBorder,
                                 contentDescription = "Favorite Font",
-                                tint = if (font.isFavorite) Color(0xFFFFC107) else MaterialTheme.colorScheme.onSurfaceVariant,
+                                tint = if (font.isFavorite) Color(0xFFFFC107) else Color.White.copy(alpha = 0.45f),
                                 modifier = Modifier.size(18.dp)
                             )
                         }
@@ -153,12 +154,12 @@ private fun FontSideTab(
         horizontalAlignment = Alignment.CenterHorizontally,
         modifier = Modifier
             .clip(RoundedCornerShape(10.dp))
-            .background(if (active) EmeraldAccent.copy(alpha = 0.2f) else MaterialTheme.colorScheme.surfaceVariant)
+            .background(if (active) EmeraldAccent.copy(alpha = 0.22f) else Color(0xFF33363D))
             .then(if (testTag != null) Modifier.testTag(testTag) else Modifier)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
-        Icon(icon, contentDescription = label, modifier = Modifier.size(18.dp))
-        Text(label, style = MaterialTheme.typography.labelSmall)
+        Icon(icon, contentDescription = label, tint = if (active) EmeraldAccent else Color.White, modifier = Modifier.size(20.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall, color = if (active) EmeraldAccent else Color.White)
     }
 }

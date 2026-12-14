@@ -355,7 +355,7 @@ class VideoExportEngine32(private val context: Context) {
 
             project.layers.filter { it.type == LayerType.VIDEO && it.mediaUri != null }.forEach { layer ->
                 val stepper = ExportVideoFrameStepper(context, layer.mediaUri!!)
-                stepper.stepToUs(((currentTimeMs - layer.startMs).coerceAtLeast(0L) * 1000L))
+                stepper.stepToUs(((currentTimeMs - layer.startMs).coerceAtLeast(0L) * 1000L * layer.speed.speedMultiplier).toLong())
                 stepDecoders[layer.id] = stepper
             }
 
@@ -482,7 +482,7 @@ class VideoExportEngine32(private val context: Context) {
                             pcmShorts.fill(0)
                             for (layer in project.layers) {
                                 if (layer.muted || currentMs < layer.startMs || currentMs > layer.startMs + layer.durationMs) continue
-                                readers[layer.id]?.mixInto(pcmShorts, chunkFrames, layer.volume)
+                                readers[layer.id]?.mixInto(pcmShorts, chunkFrames, layer.volume, layer.speed.speedMultiplier)
                             }
                             ByteBuffer.wrap(pcmBytes).order(ByteOrder.LITTLE_ENDIAN).asShortBuffer().put(pcmShorts)
                             buf.clear()

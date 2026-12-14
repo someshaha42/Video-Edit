@@ -11,7 +11,6 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
@@ -26,7 +25,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -44,6 +42,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.example.model.ColorFillMode
 import com.example.model.ColorSpec
@@ -54,18 +53,21 @@ import kotlin.math.roundToInt
 
 /**
  * ColorService.kt (Page 21)
- * Reusable color controller used by EffectService, BlendMode, CanvasBackground, and Text tools.
+ * Reusable light-theme color controller used by EffectService, BlendMode, CanvasBackground, and Text tools.
+ * Features Auto | Solid | Gradient pills, GPU eyedropper button, rainbow spectrum circle, swatches,
+ * optional gradient end-stop editing, and blue-teal gradient opacity slider.
  */
 @Composable
 fun ColorServicePanel(
     spec: ColorSpec,
     title: String = "3D Color",
-    opacityLabel: String = "Opacity",
+    opacityLabel: String = "3D Opacity",
     showModes: Boolean = true,
     onEyedropperClick: (() -> Unit)? = null,
     onChange: (ColorSpec) -> Unit
 ) {
     var showSpectrumDialog by remember { mutableStateOf(false) }
+    var editingSecondaryStop by remember { mutableStateOf(false) }
 
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         if (showModes) {
@@ -79,9 +81,7 @@ fun ColorServicePanel(
                         modifier = Modifier
                             .weight(1f)
                             .clip(RoundedCornerShape(20.dp))
-                            .background(
-                                if (selected) SkyBlueAction else MaterialTheme.colorScheme.surfaceVariant
-                            )
+                            .background(if (selected) Color(0xFF1A73E8) else Color(0xFFE9EDF5))
                             .testTag("color_mode_${mode.name.lowercase()}")
                             .clickable { onChange(spec.copy(mode = mode)) }
                             .padding(vertical = 8.dp),
@@ -90,14 +90,56 @@ fun ColorServicePanel(
                         Text(
                             text = mode.label,
                             style = MaterialTheme.typography.labelLarge,
-                            color = if (selected) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
+                            color = if (selected) Color.White else Color(0xFF2B3242),
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }
             }
         }
 
-        Text(title, style = MaterialTheme.typography.labelLarge)
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(title, style = MaterialTheme.typography.labelLarge, color = Color(0xFF141923), fontWeight = FontWeight.SemiBold)
+            if (spec.mode == ColorFillMode.GRADIENT) {
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "Start",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (!editingSecondaryStop) Color(0xFF1A73E8) else Color(0xFF606A7E),
+                        fontWeight = if (!editingSecondaryStop) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (!editingSecondaryStop) Color(0xFFE3EEFF) else Color.Transparent)
+                            .clickable { editingSecondaryStop = false }
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                    Text(
+                        "End",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (editingSecondaryStop) Color(0xFF1A73E8) else Color(0xFF606A7E),
+                        fontWeight = if (editingSecondaryStop) FontWeight.Bold else FontWeight.Normal,
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (editingSecondaryStop) Color(0xFFE3EEFF) else Color.Transparent)
+                            .clickable { editingSecondaryStop = true }
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    )
+                }
+            }
+        }
+
+        val activeArgb = if (spec.mode == ColorFillMode.GRADIENT && editingSecondaryStop) spec.secondaryColorArgb else spec.primaryColorArgb
+        fun applyPickedColor(argb: Int) {
+            if (spec.mode == ColorFillMode.GRADIENT && editingSecondaryStop) {
+                onChange(spec.copy(secondaryColorArgb = argb))
+            } else {
+                onChange(spec.copy(primaryColorArgb = argb))
+            }
+        }
 
         Row(
             modifier = Modifier
@@ -111,13 +153,13 @@ fun ColorServicePanel(
                     modifier = Modifier
                         .size(34.dp)
                         .clip(CircleShape)
-                        .background(MaterialTheme.colorScheme.surfaceVariant)
-                        .border(1.dp, MaterialTheme.colorScheme.outline, CircleShape)
+                        .background(Color(0xFFE8ECF4))
+                        .border(1.5.dp, Color(0xFF8C96AA), CircleShape)
                         .testTag("color_eyedropper_button")
                         .clickable(onClick = onEyedropperClick),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(Icons.Default.Colorize, contentDescription = "Eyedropper", modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Colorize, contentDescription = "Eyedropper", tint = Color(0xFF141923), modifier = Modifier.size(18.dp))
                 }
             }
 
@@ -141,7 +183,7 @@ fun ColorServicePanel(
             }
 
             DefaultSwatchColors.forEach { argb ->
-                val isSelected = spec.primaryColorArgb == argb
+                val isSelected = activeArgb == argb
                 Box(
                     modifier = Modifier
                         .size(32.dp)
@@ -149,33 +191,20 @@ fun ColorServicePanel(
                         .background(Color(argb))
                         .border(
                             width = if (isSelected) 3.dp else 1.dp,
-                            color = if (isSelected) EmeraldAccent else MaterialTheme.colorScheme.outline,
+                            color = if (isSelected) EmeraldAccent else Color(0xFFD0D7E5),
                             shape = CircleShape
                         )
-                        .clickable { onChange(spec.copy(primaryColorArgb = argb)) }
+                        .clickable { applyPickedColor(argb) }
                 )
             }
         }
 
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(opacityLabel, style = MaterialTheme.typography.bodyMedium)
-            Text("${(spec.opacity * 100).roundToInt()}%", style = MaterialTheme.typography.labelLarge)
-        }
-
-        Slider(
+        TextureGradientSlider(
+            label = opacityLabel,
+            valueStr = "${(spec.opacity * 100).roundToInt()}%",
             value = spec.opacity,
-            onValueChange = { onChange(spec.copy(opacity = it)) },
-            valueRange = 0f..1f,
-            colors = SliderDefaults.colors(
-                thumbColor = SkyBlueAction,
-                activeTrackColor = EmeraldAccent
-            ),
-            modifier = Modifier.testTag("color_opacity_slider")
-        )
+            range = 0f..1f
+        ) { onChange(spec.copy(opacity = it)) }
     }
 
     if (showSpectrumDialog) {
@@ -206,7 +235,11 @@ fun ColorServicePanel(
             },
             confirmButton = {
                 TextButton(onClick = {
-                    onChange(spec.copy(primaryColorArgb = previewColor.toArgb()))
+                    if (spec.mode == ColorFillMode.GRADIENT && editingSecondaryStop) {
+                        onChange(spec.copy(secondaryColorArgb = previewColor.toArgb()))
+                    } else {
+                        onChange(spec.copy(primaryColorArgb = previewColor.toArgb()))
+                    }
                     showSpectrumDialog = false
                 }) { Text("Apply") }
             },
@@ -233,13 +266,13 @@ fun RainbowHueBar(
             .clip(RoundedCornerShape(13.dp))
             .pointerInput(Unit) {
                 detectTapGestures { pos ->
-                    onHueChange(((pos.x / size.width).coerceIn(0f, 1f)) * 360f)
+                    onHueChange(((pos.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)) * 360f)
                 }
             }
             .pointerInput(Unit) {
                 detectDragGestures { change, _ ->
                     change.consume()
-                    onHueChange(((change.position.x / size.width).coerceIn(0f, 1f)) * 360f)
+                    onHueChange(((change.position.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)) * 360f)
                 }
             }
     ) {

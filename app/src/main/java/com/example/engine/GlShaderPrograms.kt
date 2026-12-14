@@ -124,6 +124,7 @@ object GlShaderSources {
             uniform sampler2D uOverlayTex;
             uniform sampler2D uEraserMaskTex;
             uniform sampler2D uBackdropTex;
+            uniform sampler2D uMosaicBrushMaskTex;
             uniform vec2 uResolution;
 
             in vec2 vTexCoord;
@@ -132,6 +133,8 @@ object GlShaderSources {
             // Green screen
             uniform int uGsEnabled;
             uniform vec3 uGsKeyColor;
+            uniform int uGsHasSecondary;
+            uniform vec3 uGsSecondaryColor;
             uniform float uGsTolerance;
             uniform float uGsFeather;
             uniform float uGsChoke;
@@ -164,6 +167,7 @@ object GlShaderSources {
             uniform float uMosaicRotRad;
             uniform float uMosaicIntensity;
             uniform float uMosaicOpacity;
+            uniform int uMosaicBrushMode;
 
             // Texture overlay masked inside layer
             uniform int uTexOverlayEnabled;
@@ -174,6 +178,17 @@ object GlShaderSources {
             uniform int uEraserEnabled;
             uniform int uBlendMode; // 0..10
             uniform int uBlendInvert;
+
+            // Layer edge effects (Outline, Glow, Oblique)
+            uniform int uEffOutlineEnabled;
+            uniform vec4 uEffOutlineColor;
+            uniform float uEffOutlineWidth;
+            uniform int uEffGlowEnabled;
+            uniform vec4 uEffGlowColor;
+            uniform float uEffGlowSpread;
+            uniform int uEffObliqueEnabled;
+            uniform vec4 uEffObliqueColor;
+            uniform vec2 uEffObliqueOffset;
 
             out vec4 fragColor;
 
@@ -285,36 +300,49 @@ object GlShaderSources {
                     col.rgb = clamp(col.rgb + lap * (uSharpen * 0.012), 0.0, 1.0);
                 }
 
-                // Mosaic / Blur / Glass / Hexagon / Triangle region
+                // Mosaic / Blur / Glass / Hexagon / Triangle region or brush strokes
                 if (uMosaicEnabled == 1) {
-                    vec2 md = vLocalUv - uMosaicRect.xy;
-                    float mc = cos(-uMosaicRotRad);
-                    float ms = sin(-uMosaicRotRad);
-                    vec2 mp = vec2(md.x * mc - md.y * ms, md.x * ms + md.y * mc);
-                    vec2 mHalf = max(vec2(0.02), uMosaicRect.zw * 0.5);
-                    bool inside = false;
-                    if (uMosaicShape == 0) {
-                        inside = abs(mp.x) <= mHalf.x && abs(mp.y) <= mHalf.y;
-                    } else if (uMosaicShape == 1) {
-                        inside = length(mp / mHalf) <= 1.0;
+                    float mosaicMask = 0.0;
+                    if (uMosaicBrushMode == 1) {
+                        mosaicMask = texture(uMosaicBrushMaskTex, vLocalUv).a;
                     } else {
-                        vec2 q = abs(mp) - mHalf + min(mHalf.x, mHalf.y) * 0.5;
-                        inside = length(max(q, 0.0)) <= min(mHalf.x, mHalf.y) * 0.5;
+                        vec2 md = vLocalUv - uMosaicRect.xy;
+                        float mc = cos(-uMosaicRotRad);
+                        float ms = sin(-uMosaicRotRad);
+                        vec2 mp = vec2(md.x * mc - md.y * ms, md.x * ms + md.y * mc);
+                        vec2 mHalf = max(vec2(0.02), uMosaicRect.zw * 0.5);
+                        if (uMosaicShape == 0) { // Square / Rect
+                            mosaicMask = (abs(mp.x) <= mHalf.x && abs(mp.y) <= mHalf.y) ? 1.0 : 0.0;
+                        } else if (uMosaicShape == 1) { // Circle / Ellipse
+                            mosaicMask = length(mp / mHalf) <= 1.0 ? 1.0 : 0.0;
+                        } else if (uMosaicShape == 2) { // Pill / Capsule
+                            float r = min(mHalf.x, mHalf.y);
+                            vec2 q = abs(mp) - mHalf + r;
+                            mosaicMask = (length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r) <= 0.0 ? 1.0 : 0.0;
+                        } else { // Teardrop SDF
+                            vec2 np = mp / mHalf;
+                            np.y = -np.y;
+                            float tipWidth = mix(1.0, 0.08, smoothstep(-0.3, 1.0, np.y));
+                            float bodyY = np.y + 0.18;
+                            float dropDist = length(vec2(np.x / max(0.12, tipWidth), bodyY * 0.92));
+                            mosaicMask = (np.y >= -1.0 && np.y <= 1.0 && dropDist <= 0.86) ? 1.0 : 0.0;
+                        }
                     }
-                    if (inside) {
+                    if (mosaicMask > 0.01) {
+                        float mixAmt = uMosaicOpacity * mosaicMask;
                         float cellCount = mix(90.0, 14.0, clamp(uMosaicIntensity, 0.0, 1.0));
                         vec2 mUv = uv;
                         if (uMosaicStyle == 0) { // Blur
-                            vec2 off = vec2(uMosaicIntensity * 0.012);
+                            vec2 off = vec2(uMosaicIntensity * 0.015);
                             vec4 b = (sampleBase(uv + off) + sampleBase(uv - off) +
                                       sampleBase(uv + vec2(off.x, -off.y)) + sampleBase(uv + vec2(-off.x, off.y))) * 0.25;
-                            col = mix(col, b, uMosaicOpacity);
+                            col = mix(col, b, mixAmt);
                         } else if (uMosaicStyle == 1) { // Glass refraction
                             vec2 wave = vec2(sin(uv.y * cellCount * 1.4), cos(uv.x * cellCount * 1.4)) * 0.015 * uMosaicIntensity;
-                            col = mix(col, sampleBase(clamp(uv + wave, 0.0, 1.0)), uMosaicOpacity);
+                            col = mix(col, sampleBase(clamp(uv + wave, 0.0, 1.0)), mixAmt);
                         } else if (uMosaicStyle == 2) { // Square Mosaic
                             mUv = floor(uv * cellCount) / cellCount + 0.5 / cellCount;
-                            col = mix(col, sampleBase(mUv), uMosaicOpacity);
+                            col = mix(col, sampleBase(mUv), mixAmt);
                         } else if (uMosaicStyle == 3) { // Hexagon
                             vec2 p = uv * cellCount;
                             vec2 r = vec2(1.0, 1.73205);
@@ -323,14 +351,14 @@ object GlShaderSources {
                             vec2 b = mod(p - h, r) - h;
                             vec2 gv = dot(a, a) < dot(b, b) ? a : b;
                             mUv = clamp((p - gv) / cellCount, 0.0, 1.0);
-                            col = mix(col, sampleBase(mUv), uMosaicOpacity);
+                            col = mix(col, sampleBase(mUv), mixAmt);
                         } else { // Triangle
                             vec2 p = uv * cellCount;
                             vec2 base = floor(p);
                             vec2 f = fract(p);
                             vec2 center = (f.x + f.y < 1.0) ? base + vec2(0.33, 0.33) : base + vec2(0.67, 0.67);
                             mUv = clamp(center / cellCount, 0.0, 1.0);
-                            col = mix(col, sampleBase(mUv), uMosaicOpacity);
+                            col = mix(col, sampleBase(mUv), mixAmt);
                         }
                     }
                 }
@@ -374,10 +402,12 @@ object GlShaderSources {
                 }
                 col.rgb = hsl2rgb(hsl);
 
-                // Green Screen Chroma Key + Feather + Choke + De-spill + Color Match
+                // Green Screen Chroma Key + Secondary sample + Feather + Choke + De-spill + Color Match
                 if (uGsEnabled == 1) {
-                    vec3 key = uGsKeyColor;
-                    float dist = distance(col.rgb, key);
+                    float dist = distance(col.rgb, uGsKeyColor);
+                    if (uGsHasSecondary == 1) {
+                        dist = min(dist, distance(col.rgb, uGsSecondaryColor));
+                    }
                     float edgeLow = max(0.01, uGsTolerance * 0.75 + uGsChoke * 0.12);
                     float edgeHigh = edgeLow + max(0.02, uGsFeather * 0.45);
                     float matte = smoothstep(edgeLow, edgeHigh, dist);
@@ -413,6 +443,29 @@ object GlShaderSources {
                 }
                 if (uBlendInvert == 1) {
                     col.a = 1.0 - col.a;
+                }
+
+                // Border/Subject Outline, Glow, & 3D Oblique shadow for cutout/masked layers
+                float edgeBand = min(min(vLocalUv.x, 1.0 - vLocalUv.x), min(vLocalUv.y, 1.0 - vLocalUv.y));
+                if (uEffOutlineEnabled == 1 && col.a > 0.02) {
+                    float wNorm = clamp(uEffOutlineWidth * 0.0022, 0.002, 0.06);
+                    float borderRing = 1.0 - smoothstep(0.0, wNorm, edgeBand);
+                    float maskRing = smoothstep(0.05, 0.35, col.a) * (1.0 - smoothstep(0.45, 0.92, col.a));
+                    float rim = max(borderRing, maskRing);
+                    col.rgb = mix(col.rgb, uEffOutlineColor.rgb, rim * uEffOutlineColor.a);
+                }
+                if (uEffGlowEnabled == 1 && col.a > 0.02) {
+                    float gNorm = clamp(uEffGlowSpread * 0.003, 0.005, 0.12);
+                    float glowHalo = (1.0 - smoothstep(0.0, gNorm, edgeBand)) * 0.7;
+                    col.rgb = mix(col.rgb, uEffGlowColor.rgb, glowHalo * uEffGlowColor.a);
+                }
+                if (uEffObliqueEnabled == 1 && col.a < 0.35) {
+                    vec2 shUv = clamp(uv - uEffObliqueOffset, 0.0, 1.0);
+                    float shA = sampleBase(shUv).a * uEffObliqueColor.a;
+                    if (shA > col.a) {
+                        col.rgb = mix(uEffObliqueColor.rgb, col.rgb, col.a);
+                        col.a = max(col.a, shA * 0.85);
+                    }
                 }
 
                 // Blend against backdrop FBO if non-Normal
@@ -495,38 +548,104 @@ object GlShaderSources {
         uniform vec4 uTextColor;
         uniform int uOutlineEnabled;
         uniform vec4 uOutlineColor;
+        uniform vec4 uOutlineSecondaryColor;
+        uniform int uOutlineGradientMode;
         uniform float uOutlineWidth;
         uniform int uGlowEnabled;
         uniform vec4 uGlowColor;
+        uniform vec4 uGlowSecondaryColor;
+        uniform int uGlowGradientMode;
         uniform float uGlowSpread;
+        uniform int uIsObliquePass;
+        uniform vec4 uObliqueColor;
+        uniform vec4 uObliqueSecondaryColor;
+        uniform int uObliqueGradientMode;
         out vec4 fragColor;
+
+        vec4 pickGrad(vec4 c1, vec4 c2, int mode) {
+            if (mode == 2) return mix(c1, c2, clamp(vTexCoord.x, 0.0, 1.0));
+            return c1;
+        }
+
         void main() {
             if (vIsColorEmoji > 0.5) {
                 vec4 em = texture(uEmojiAtlas, vTexCoord);
                 if (em.a < 0.01) discard;
-                fragColor = vec4(em.rgb * em.a * uTextColor.a, em.a * uTextColor.a);
+                if (uIsObliquePass == 1) {
+                    vec4 oc = pickGrad(uObliqueColor, uObliqueSecondaryColor, uObliqueGradientMode);
+                    fragColor = vec4(oc.rgb * em.a * oc.a, em.a * oc.a);
+                } else {
+                    fragColor = vec4(em.rgb * em.a * uTextColor.a, em.a * uTextColor.a);
+                }
                 return;
             }
             float dist = texture(uSdfAtlas, vTexCoord).a;
             float smoothing = max(fwidth(dist), 0.015);
             float fillAlpha = smoothstep(0.5 - smoothing, 0.5 + smoothing, dist);
 
+            if (uIsObliquePass == 1) {
+                vec4 obCol = pickGrad(uObliqueColor, uObliqueSecondaryColor, uObliqueGradientMode);
+                float a = fillAlpha * obCol.a;
+                if (a < 0.005) discard;
+                fragColor = vec4(obCol.rgb * a, a);
+                return;
+            }
+
             vec4 outCol = vec4(uTextColor.rgb, uTextColor.a * fillAlpha);
             if (uOutlineEnabled == 1) {
                 float outlineEdge = clamp(0.5 - uOutlineWidth * 0.025, 0.12, 0.48);
                 float outlineA = smoothstep(outlineEdge - smoothing, outlineEdge + smoothing, dist);
-                vec3 mixedRgb = mix(uOutlineColor.rgb, uTextColor.rgb, fillAlpha);
-                float mixedA = max(fillAlpha * uTextColor.a, outlineA * uOutlineColor.a);
+                vec4 olCol = pickGrad(uOutlineColor, uOutlineSecondaryColor, uOutlineGradientMode);
+                vec3 mixedRgb = mix(olCol.rgb, uTextColor.rgb, fillAlpha);
+                float mixedA = max(fillAlpha * uTextColor.a, outlineA * olCol.a);
                 outCol = vec4(mixedRgb, mixedA);
             }
             if (uGlowEnabled == 1) {
                 float glowA = smoothstep(0.5 - clamp(uGlowSpread * 0.018, 0.08, 0.45), 0.5, dist);
-                float extraGlow = glowA * (1.0 - outCol.a) * uGlowColor.a;
-                outCol.rgb = mix(outCol.rgb, uGlowColor.rgb, extraGlow / max(0.001, outCol.a + extraGlow));
+                vec4 glCol = pickGrad(uGlowColor, uGlowSecondaryColor, uGlowGradientMode);
+                float extraGlow = glowA * (1.0 - outCol.a) * glCol.a;
+                outCol.rgb = mix(outCol.rgb, glCol.rgb, extraGlow / max(0.001, outCol.a + extraGlow));
                 outCol.a = max(outCol.a, extraGlow);
             }
             if (outCol.a < 0.005) discard;
             fragColor = vec4(outCol.rgb * outCol.a, outCol.a);
+        }
+    """
+
+    const val ROUNDED_CARD_VERTEX_SHADER = """#version 320 es
+        layout(location = 0) in vec2 aPos;
+        uniform mat4 uMVPMatrix;
+        uniform vec2 uHalfSize;
+        out vec2 vLocalPos;
+        out vec2 vUv;
+        void main() {
+            vec2 pos = aPos * uHalfSize;
+            gl_Position = uMVPMatrix * vec4(pos, 0.0, 1.0);
+            vLocalPos = pos;
+            vUv = aPos * 0.5 + 0.5;
+        }
+    """
+
+    const val ROUNDED_CARD_FRAGMENT_SHADER = """#version 320 es
+        precision highp float;
+        in vec2 vLocalPos;
+        in vec2 vUv;
+        uniform vec2 uHalfSize;
+        uniform float uCornerRadius;
+        uniform vec4 uColorA;
+        uniform vec4 uColorB;
+        uniform int uIsGradient;
+        out vec4 fragColor;
+        void main() {
+            float r = clamp(uCornerRadius, 0.0, min(uHalfSize.x, uHalfSize.y));
+            vec2 q = abs(vLocalPos) - uHalfSize + r;
+            float dist = length(max(q, 0.0)) + min(max(q.x, q.y), 0.0) - r;
+            float aa = max(fwidth(dist), 0.004);
+            float alpha = 1.0 - smoothstep(-aa, aa, dist);
+            vec4 c = (uIsGradient == 1) ? mix(uColorA, uColorB, clamp((vUv.x + vUv.y) * 0.5, 0.0, 1.0)) : uColorA;
+            float outA = c.a * alpha;
+            if (outA < 0.005) discard;
+            fragColor = vec4(c.rgb * outA, outA);
         }
     """
 
@@ -558,10 +677,10 @@ object GlShaderSources {
 
         void main() {
             if (uBgType == 0) {
-                // Checkerboard subtle studio transparent indicator
+                // Checkerboard transparent studio indicator
                 vec2 cell = floor(vUv * 24.0);
                 float ck = mod(cell.x + cell.y, 2.0);
-                vec3 c = mix(vec3(0.11, 0.13, 0.17), vec3(0.16, 0.19, 0.24), ck);
+                vec3 c = mix(vec3(0.14, 0.16, 0.20), vec3(0.22, 0.25, 0.30), ck);
                 fragColor = vec4(c, 1.0);
                 return;
             }
@@ -575,27 +694,55 @@ object GlShaderSources {
                 return;
             }
             if (uBgType == 3) {
-                vec2 p = vUv * 14.0;
+                vec2 p = vUv * 12.0;
                 float pat = 0.0;
-                if (uPatternIndex % 4 == 0) { // Dots
-                    pat = 1.0 - smoothstep(0.22, 0.28, length(fract(p) - 0.5));
-                } else if (uPatternIndex % 4 == 1) { // Chevrons
+                int idx = uPatternIndex % 8;
+                if (idx == 0) { // Polka Dots
+                    pat = 1.0 - smoothstep(0.20, 0.26, length(fract(p) - 0.5));
+                } else if (idx == 1) { // Chevrons
                     float v = abs(fract(p.x) - 0.5) * 2.0 + p.y;
                     pat = step(0.5, fract(v));
-                } else if (uPatternIndex % 4 == 2) { // Grid
-                    vec2 f = fract(p);
-                    pat = step(0.9, f.x) + step(0.9, f.y);
-                } else { // Diagonal stripes
+                } else if (idx == 2) { // Checker
+                    vec2 cell = floor(p);
+                    pat = mod(cell.x + cell.y, 2.0);
+                } else if (idx == 3) { // Diagonal Stripes
                     pat = step(0.5, fract((p.x + p.y) * 0.7));
+                } else if (idx == 4) { // Grid Trellis
+                    vec2 f = fract(p);
+                    pat = step(0.86, f.x) + step(0.86, f.y);
+                } else if (idx == 5) { // Horizontal Waves
+                    float wave = sin(p.x * 3.14159) * 0.25;
+                    pat = step(0.5, fract(p.y + wave));
+                } else if (idx == 6) { // Diamond Mosaic
+                    vec2 f = abs(fract(p) - 0.5);
+                    pat = step(f.x + f.y, 0.38);
+                } else { // Concentric Rings
+                    float ring = fract(length(vUv - 0.5) * 14.0);
+                    pat = step(0.55, ring);
                 }
                 fragColor = mix(uColorA, uColorB, clamp(pat, 0.0, 1.0));
                 return;
             }
             if (uBgType == 4) {
-                float grain = hash(floor(vUv * 260.0)) * 0.14;
-                float fibers = sin(vUv.x * 180.0) * sin(vUv.y * 180.0) * 0.05;
-                vec3 base = mix(uColorA.rgb, uColorB.rgb, clamp(vUv.y + fibers, 0.0, 1.0));
-                fragColor = vec4(clamp(base + grain - 0.07, 0.0, 1.0), 1.0);
+                int tIdx = uTextureIndex % 5;
+                vec3 base = mix(uColorA.rgb, uColorB.rgb, vUv.y);
+                if (tIdx == 0) { // Fine Paper Grain
+                    float grain = (hash(floor(vUv * 260.0)) - 0.5) * 0.14;
+                    base = clamp(base + grain, 0.0, 1.0);
+                } else if (tIdx == 1) { // Linen Weave
+                    float fibers = sin(vUv.x * 220.0) * sin(vUv.y * 220.0) * 0.07;
+                    base = clamp(base + fibers, 0.0, 1.0);
+                } else if (tIdx == 2) { // Kraft & Streaks
+                    float streak = (hash(vec2(floor(vUv.y * 180.0), 1.0)) - 0.5) * 0.10;
+                    base = clamp(base + streak + (hash(floor(vUv * 200.0)) - 0.5) * 0.06, 0.0, 1.0);
+                } else if (tIdx == 3) { // Stone Concrete
+                    float coarse = (hash(floor(vUv * 90.0)) - 0.5) * 0.16;
+                    base = clamp(base + coarse, 0.0, 1.0);
+                } else { // Soft Marble Veins
+                    float vein = abs(sin(vUv.x * 12.0 + sin(vUv.y * 9.0) * 2.5));
+                    base = mix(uColorA.rgb, uColorB.rgb, smoothstep(0.0, 0.35, vein));
+                }
+                fragColor = vec4(base, 1.0);
                 return;
             }
             // Image with optional multi-tap Gaussian blur

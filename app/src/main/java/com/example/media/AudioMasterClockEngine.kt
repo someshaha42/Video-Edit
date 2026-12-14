@@ -120,7 +120,7 @@ class AudioMasterClockEngine(private val context: Context) {
                             if (layer.muted) continue
                             if (posMs < layer.startMs || posMs > layer.startMs + layer.durationMs) continue
                             val reader = decoders[layer.id] ?: continue
-                            reader.mixInto(pcmShorts, chunkSamples, layer.volume)
+                            reader.mixInto(pcmShorts, chunkSamples, layer.volume, layer.speed.speedMultiplier)
                         }
                     }
 
@@ -223,23 +223,42 @@ class AudioMasterClockEngine(private val context: Context) {
             }
         }
 
-        fun mixInto(destStereoShorts: ShortArray, stereoFrameCount: Int, volume: Float) {
+        fun mixInto(
+            destStereoShorts: ShortArray,
+            stereoFrameCount: Int,
+            volume: Float,
+            speedMultiplier: Float = 1f
+        ) {
             if (codec == null) return
-            val neededSourceFrames = ((stereoFrameCount * sourceSampleRate.toFloat()) / 44100f).roundToInt().coerceAtLeast(1)
+            val speed = speedMultiplier.coerceIn(0.25f, 5.0f)
+            val neededSourceFrames = ((stereoFrameCount * sourceSampleRate.toFloat() * speed) / 44100f)
+                .roundToInt()
+                .coerceAtLeast(1)
             val neededShorts = neededSourceFrames * sourceChannels
             while (pendingShorts.size < neededShorts && !eosOutput) {
                 pumpDecoder()
             }
+            val availFrames = pendingShorts.size / sourceChannels.coerceAtLeast(1)
+            if (availFrames == 0) return
+
+            val consumedFrames = neededSourceFrames.coerceAtMost(availFrames)
+            val block = ShortArray(consumedFrames * sourceChannels)
+            for (i in block.indices) {
+                block[i] = pendingShorts.removeFirst()
+            }
+
+            val step = consumedFrames.toFloat() / stereoFrameCount.coerceAtLeast(1).toFloat()
             for (f in 0 until stereoFrameCount) {
-                if (pendingShorts.isEmpty()) break
+                val srcFrame = (f * step).toInt().coerceIn(0, consumedFrames - 1)
                 val l: Short
                 val r: Short
                 if (sourceChannels == 1) {
-                    val s = pendingShorts.removeFirst()
+                    val s = block[srcFrame]
                     l = s; r = s
                 } else {
-                    l = pendingShorts.removeFirst()
-                    r = if (pendingShorts.isNotEmpty()) pendingShorts.removeFirst() else l
+                    val base = srcFrame * sourceChannels
+                    l = block[base]
+                    r = block[(base + 1).coerceAtMost(block.lastIndex)]
                 }
                 val idx = f * 2
                 val mixedL = (destStereoShorts[idx] + l * volume).toInt().coerceIn(Short.MIN_VALUE.toInt(), Short.MAX_VALUE.toInt())

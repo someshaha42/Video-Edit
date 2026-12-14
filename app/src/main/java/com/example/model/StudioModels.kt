@@ -217,6 +217,7 @@ data class LayerTransform(
 data class GreenScreenParams(
     val enabled: Boolean = false,
     val keyColorArgb: Int = 0xFF1DB954.toInt(),
+    val secondaryKeyColorArgb: Int? = null,
     val tolerance: Float = 0.35f,      // 0..1
     val edgeFeather: Float = 0.25f,    // 0..1
     val edgeChoke: Float = -0.15f,     // -1..1

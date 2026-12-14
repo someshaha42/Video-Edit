@@ -104,10 +104,53 @@ class SplineDrawingEngine {
             GLES32.glBindBuffer(GLES32.GL_ARRAY_BUFFER, vbo[0])
             GLES32.glBufferSubData(GLES32.GL_ARRAY_BUFFER, 0, vertexCount * strideFloats * 4, vertexBuffer)
             GLES32.glDrawArrays(GLES32.GL_TRIANGLE_STRIP, 0, vertexCount)
+
+            if (stroke.style == BrushStyle.ARROW && stroke.points.size >= 2) {
+                val arrowVerts = buildArrowHeadTriangle(stroke)
+                if (arrowVerts == 3) {
+                    vertexBuffer.clear()
+                    vertexBuffer.put(vertexData, 0, 3 * strideFloats)
+                    vertexBuffer.position(0)
+                    GLES32.glBufferSubData(GLES32.GL_ARRAY_BUFFER, 0, 3 * strideFloats * 4, vertexBuffer)
+                    GLES32.glDrawArrays(GLES32.GL_TRIANGLES, 0, 3)
+                }
+            }
         }
 
         GLES32.glBlendFunc(GLES32.GL_ONE, GLES32.GL_ONE_MINUS_SRC_ALPHA)
         GLES32.glBindVertexArray(0)
+    }
+
+    private fun buildArrowHeadTriangle(stroke: DrawingStroke): Int {
+        val raw = stroke.points
+        if (raw.size < 2) return 0
+        val tip = raw.last()
+        val prev = raw[(raw.size - 2).coerceAtLeast(0)]
+        var dx = tip.x - prev.x
+        var dy = tip.y - prev.y
+        val len = hypot(dx, dy)
+        if (len < 1e-5f) {
+            dx = 1f; dy = 0f
+        } else {
+            dx /= len; dy /= len
+        }
+        val nx = -dy
+        val ny = dx
+        val headLen = (stroke.thickness * 0.042f).coerceAtLeast(0.055f)
+        val headHalfW = headLen * 0.62f
+
+        val baseX = tip.x - dx * headLen * 0.35f
+        val baseY = tip.y - dy * headLen * 0.35f
+        val tipX = tip.x + dx * headLen * 0.65f
+        val tipY = tip.y + dy * headLen * 0.65f
+
+        val tri = floatArrayOf(
+            tipX, tipY, 0f, 1f,
+            baseX + nx * headHalfW, baseY + ny * headHalfW, 0.2f, 1f,
+            baseX - nx * headHalfW, baseY - ny * headHalfW, -0.2f, 1f
+        )
+        tri.copyInto(vertexData)
+        return 3
     }
 
     private fun buildCatmullRomTriangleStrip(stroke: DrawingStroke, zoomScale: Float): Int {
@@ -166,7 +209,7 @@ class SplineDrawingEngine {
                         val angle = atan2(dy, dx)
                         0.45f + 0.65f * kotlin.math.abs(cos(angle + 0.6f))
                     }
-                    BrushStyle.ARROW -> if (progress > 0.88f) (1f - progress) * 14f else 1f
+                    BrushStyle.ARROW -> if (progress > 0.94f) 0.55f else 1f
                     else -> 1f
                 }
 

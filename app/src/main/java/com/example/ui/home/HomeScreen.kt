@@ -100,20 +100,21 @@ fun HomeScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(Color(0xFF0B0E14))
                 .safeDrawingPadding()
-                .padding(horizontal = 16.dp)
         ) {
             // Top bar: App Name + Settings
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(vertical = 12.dp),
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Text(
                     text = "RenderStudio",
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
+                    color = Color.White,
                     modifier = Modifier.weight(1f)
                 )
                 IconButton(
@@ -123,7 +124,7 @@ fun HomeScreen(
                     Icon(
                         imageVector = Icons.Outlined.Settings,
                         contentDescription = "Settings",
-                        tint = MaterialTheme.colorScheme.onBackground
+                        tint = Color.White
                     )
                 }
             }
@@ -132,6 +133,7 @@ fun HomeScreen(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
                     .clip(RoundedCornerShape(22.dp))
                     .background(
                         Brush.linearGradient(
@@ -146,61 +148,72 @@ fun HomeScreen(
                 ) {
                     HeroActionCard(
                         title = "Video",
-                        subtitle = "4K Multi-Layer",
-                        icon = { Icon(Icons.Default.Movie, contentDescription = "Create Video", tint = Color.White, modifier = Modifier.size(28.dp)) },
+                        badgeIcon = Icons.Default.Movie,
+                        accentGradient = listOf(Color(0xFFFF6E7F), Color(0xFFFF3B5C)),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("hero_create_video"),
+                        blankTag = "hero_blank_video",
                         onClick = onCreateVideoProject,
                         onBlankClick = { onCreateBlankCanvas(ProjectMode.VIDEO) }
                     )
                     HeroActionCard(
                         title = "Photo",
-                        subtitle = "Tiled Zoom",
-                        icon = { Icon(Icons.Default.Photo, contentDescription = "Create Photo", tint = Color.White, modifier = Modifier.size(28.dp)) },
+                        badgeIcon = Icons.Default.Photo,
+                        accentGradient = listOf(Color(0xFFFF9A62), Color(0xFFFF5F49)),
                         modifier = Modifier
                             .weight(1f)
                             .testTag("hero_create_photo"),
+                        blankTag = "hero_blank_photo",
                         onClick = onCreatePhotoProject,
                         onBlankClick = { onCreateBlankCanvas(ProjectMode.PHOTO) }
                     )
                 }
             }
 
-            Spacer(modifier = Modifier.height(16.dp))
+            Spacer(modifier = Modifier.height(14.dp))
 
-            Text(
-                text = "Projects",
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.Bold
-            )
+            // Light surface Projects & Search section (Page 7)
+            Surface(
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp),
+                color = Color(0xFFF6F7FA),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 14.dp)) {
+                    Text(
+                        text = "Projects",
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.Bold,
+                        color = Color(0xFF14171F)
+                    )
+                    Spacer(modifier = Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = searchQuery,
+                        onValueChange = onSearchChange,
+                        placeholder = { Text("Search", color = Color(0xFF7C8394)) },
+                        leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search", tint = Color(0xFF7C8394)) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(28.dp),
+                        colors = OutlinedTextFieldDefaults.colors(
+                            unfocusedContainerColor = Color(0xFFE9ECF2),
+                            focusedContainerColor = Color.White,
+                            unfocusedTextColor = Color(0xFF14171F),
+                            focusedTextColor = Color(0xFF14171F),
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedBorderColor = CoralPrimary
+                        ),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("home_search_input")
+                    )
+                }
+            }
 
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Search bar
-            OutlinedTextField(
-                value = searchQuery,
-                onValueChange = onSearchChange,
-                placeholder = { Text("Search") },
-                leadingIcon = { Icon(Icons.Default.Search, contentDescription = "Search") },
-                singleLine = true,
-                shape = RoundedCornerShape(28.dp),
-                colors = OutlinedTextFieldDefaults.colors(
-                    unfocusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    focusedContainerColor = MaterialTheme.colorScheme.surfaceVariant,
-                    unfocusedBorderColor = Color.Transparent,
-                    focusedBorderColor = MaterialTheme.colorScheme.primary
-                ),
+            // Sort + Select row on dark background
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .testTag("home_search_input")
-            )
-
-            Spacer(modifier = Modifier.height(10.dp))
-
-            // Sort + Select row
-            Row(
-                modifier = Modifier.fillMaxWidth(),
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
@@ -214,12 +227,12 @@ fun HomeScreen(
                     Text(
                         text = sortOption.label,
                         style = MaterialTheme.typography.bodyMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = Color.White.copy(alpha = 0.8f)
                     )
                     Icon(
                         Icons.Default.KeyboardArrowDown,
                         contentDescription = "Sort",
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
+                        tint = Color.White.copy(alpha = 0.8f)
                     )
                 }
                 Spacer(modifier = Modifier.weight(1f))
@@ -242,7 +255,7 @@ fun HomeScreen(
                     },
                     modifier = Modifier.testTag("home_select_toggle")
                 ) {
-                    Text(if (selectMode) "Done" else "Select")
+                    Text(if (selectMode) "Done" else "Select", color = Color.White)
                 }
             }
 
@@ -273,7 +286,8 @@ fun HomeScreen(
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .weight(1f),
+                        .weight(1f)
+                        .padding(horizontal = 16.dp),
                     contentPadding = PaddingValues(bottom = 24.dp),
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
@@ -311,48 +325,49 @@ fun HomeScreen(
 @Composable
 private fun HeroActionCard(
     title: String,
-    subtitle: String,
-    icon: @Composable () -> Unit,
+    badgeIcon: androidx.compose.ui.graphics.vector.ImageVector,
+    accentGradient: List<Color>,
     modifier: Modifier = Modifier,
+    blankTag: String,
     onClick: () -> Unit,
     onBlankClick: () -> Unit
 ) {
     Surface(
         shape = RoundedCornerShape(18.dp),
-        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
-        tonalElevation = 4.dp,
+        color = Color.White,
+        shadowElevation = 4.dp,
         modifier = modifier.clickable(onClick = onClick)
     ) {
-        Column(
-            modifier = Modifier.padding(14.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Box(
+        Box(modifier = Modifier.padding(14.dp)) {
+            IconButton(
+                onClick = onBlankClick,
                 modifier = Modifier
-                    .size(56.dp)
-                    .clip(CircleShape)
-                    .background(
-                        Brush.linearGradient(listOf(CoralPrimary, Color(0xFFFF7A59)))
-                    ),
-                contentAlignment = Alignment.Center
+                    .align(Alignment.TopEnd)
+                    .size(28.dp)
+                    .testTag(blankTag)
             ) {
-                icon()
+                Icon(
+                    Icons.Default.Add,
+                    contentDescription = "New Blank $title",
+                    tint = Color(0xFF9EA6B8),
+                    modifier = Modifier.size(16.dp)
+                )
             }
-            Spacer(modifier = Modifier.height(8.dp))
-            Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(modifier = Modifier.height(6.dp))
-            Row(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(MaterialTheme.colorScheme.surfaceVariant)
-                    .clickable(onClick = onBlankClick)
-                    .padding(horizontal = 8.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically
+            Column(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp),
+                horizontalAlignment = Alignment.CenterHorizontally
             ) {
-                Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(14.dp))
-                Spacer(modifier = Modifier.width(3.dp))
-                Text("Blank", style = MaterialTheme.typography.labelSmall)
+                Box(
+                    modifier = Modifier
+                        .size(56.dp)
+                        .clip(CircleShape)
+                        .background(Brush.linearGradient(accentGradient)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(badgeIcon, contentDescription = "Create $title", tint = Color.White, modifier = Modifier.size(28.dp))
+                }
+                Spacer(modifier = Modifier.height(8.dp))
+                Text(title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold, color = Color(0xFF14171F))
             }
         }
     }

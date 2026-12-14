@@ -1,75 +1,33 @@
 package com.example.ui.editor
 
 import android.opengl.GLSurfaceView
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Redo
-import androidx.compose.material.icons.automirrored.filled.Undo
-import androidx.compose.material.icons.automirrored.filled.VolumeOff
-import androidx.compose.material.icons.automirrored.filled.VolumeUp
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.AlignHorizontalCenter
-import androidx.compose.material.icons.filled.AspectRatio
-import androidx.compose.material.icons.filled.AutoFixHigh
-import androidx.compose.material.icons.filled.BlurOn
-import androidx.compose.material.icons.filled.Brush
-import androidx.compose.material.icons.filled.CenterFocusStrong
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ContentCut
-import androidx.compose.material.icons.filled.Crop
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.DragHandle
-import androidx.compose.material.icons.filled.FilterBAndW
+import androidx.compose.material.icons.filled.Colorize
 import androidx.compose.material.icons.filled.FitScreen
-import androidx.compose.material.icons.filled.GroupWork
-import androidx.compose.material.icons.filled.Layers
-import androidx.compose.material.icons.filled.MusicNote
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PictureInPictureAlt
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Speed
-import androidx.compose.material.icons.filled.TextFields
-import androidx.compose.material.icons.filled.Texture
 import androidx.compose.material.icons.filled.Timeline
-import androidx.compose.material.icons.filled.Transform
-import androidx.compose.material.icons.filled.Tune
-import androidx.compose.material.icons.filled.Upload
-import androidx.compose.material.icons.filled.ViewInAr
-import androidx.compose.material.icons.filled.Visibility
-import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.Wallpaper
-import androidx.compose.material.icons.filled.ZoomIn
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.Slider
 import androidx.compose.material3.Snackbar
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -81,21 +39,36 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
 import com.example.data.FontRepository
+import com.example.model.AdjustParams
+import com.example.model.BlendParams
+import com.example.model.BrushStyle
+import com.example.model.CropParams
+import com.example.model.CubicBezierCurve
 import com.example.model.EditorToolId
+import com.example.model.EffectParams
+import com.example.model.EraserMaskParams
 import com.example.model.ExportConfig
 import com.example.model.ExportModeOption
+import com.example.model.GreenScreenParams
+import com.example.model.LayerTransform
 import com.example.model.LayerType
+import com.example.model.MaskParams
+import com.example.model.MosaicParams
+import com.example.model.PerspectiveParams
+import com.example.model.ProjectMode
+import com.example.model.SpeedParams
 import com.example.model.StudioLayer
 import com.example.model.TextLayerConfig
-import com.example.ui.theme.CoralPrimary
+import com.example.model.TextureOverlayParams
+import com.example.model.ThreeDAxisTab
+import com.example.model.ThreeDParams
 import com.example.ui.theme.EmeraldAccent
-import com.example.ui.theme.EmeraldGroupBar
 import com.example.ui.theme.SkyBlueAction
 import com.example.ui.tools.AdjustOptionPanel
 import com.example.ui.tools.AfterTextInputServicePanel
@@ -126,14 +99,12 @@ import com.example.ui.tools.SpeedServicePanel
 import com.example.ui.tools.TextureTabPanel
 import com.example.ui.tools.ThreeDCanvasOverlay
 import com.example.ui.tools.ThreeDServicePanel
-import java.util.Locale
 
 /**
  * EditScreenUiService.kt (Page 2 & Page 1 GroupMode.kt)
  * Unified Studio Workspace hosting the OpenGL ES 3.2 GLSurfaceView, interactive tool overlays,
  * action bar, scrollable tool dock, and multi-track timeline.
  */
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun EditScreenUiService(
     viewModel: StudioEditorViewModel,
@@ -173,98 +144,54 @@ fun EditScreenUiService(
     val eraserHardness by viewModel.eraserHardness.collectAsState()
     val eraserRestore by viewModel.eraserRestore.collectAsState()
 
+    val eyedropperActive by viewModel.eyedropperActive.collectAsState()
+    val mosaicEraserActive by viewModel.mosaicEraserActive.collectAsState()
+
     val selectedLayer = project.layers.firstOrNull { it.id == selectedLayerId } ?: project.layers.firstOrNull()
+
+    BackHandler(enabled = eyedropperActive || activeTool != EditorToolId.NONE || groupModeActive) {
+        when {
+            eyedropperActive -> viewModel.cancelEyedropperPick()
+            activeTool == EditorToolId.FONTS -> viewModel.openTool(EditorToolId.TEXT)
+            activeTool != EditorToolId.NONE -> viewModel.closeTool()
+            groupModeActive -> viewModel.exitGroupMode()
+        }
+    }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(Color(0xFF0B0E14))
+            .background(Color(0xFF0A0D14))
             .navigationBarsPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
 
-            // TOP BAR: GroupMode (Page 1) OR EditScreenUiService Top Bar (Page 2)
             if (groupModeActive) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(EmeraldGroupBar)
-                        .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = { viewModel.exitGroupMode() }, modifier = Modifier.testTag("group_close_button")) {
-                        Icon(Icons.Default.Close, contentDescription = "Exit Group Mode", tint = Color.Black)
-                    }
-                    Text(
-                        "${groupSelectedIds.size} layers selected",
-                        style = MaterialTheme.typography.titleMedium,
-                        color = Color.Black,
-                        fontWeight = FontWeight.Bold,
-                        modifier = Modifier.weight(1f)
-                    )
-                    IconButton(onClick = { viewModel.groupSelectedLayers() }, modifier = Modifier.testTag("group_merge_button")) {
-                        Icon(Icons.Default.GroupWork, contentDescription = "Group Layers", tint = Color.Black)
-                    }
-                    IconButton(onClick = { viewModel.alignCenterGroupSelected() }) {
-                        Icon(Icons.Default.AlignHorizontalCenter, contentDescription = "Center Align", tint = Color.Black)
-                    }
-                    IconButton(onClick = { viewModel.deleteGroupSelected() }) {
-                        Icon(Icons.Default.Delete, contentDescription = "Delete Selected", tint = Color.Black)
-                    }
-                    IconButton(onClick = { viewModel.togglePlayPause() }) {
-                        Icon(if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow, contentDescription = "Play", tint = Color.Black)
-                    }
-                }
+                GroupModeTopBar(
+                    selectedCount = groupSelectedIds.size,
+                    isPlaying = isPlaying,
+                    onExit = { viewModel.exitGroupMode() },
+                    onSelectAll = { viewModel.toggleGroupSelectAll() },
+                    onAlignCenter = { viewModel.alignCenterGroupSelected() },
+                    onGroupLayers = { viewModel.groupSelectedLayers() },
+                    onDeleteSelected = { viewModel.deleteGroupSelected() },
+                    onTogglePlay = { viewModel.togglePlayPause() }
+                )
             } else {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFF10141D))
-                        .statusBarsPadding()
-                        .padding(horizontal = 8.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    IconButton(onClick = onBack, modifier = Modifier.testTag("editor_back_button")) {
-                        Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back", tint = Color.White)
-                    }
-                    IconButton(onClick = { viewModel.toggleInspectZoom() }, modifier = Modifier.testTag("editor_zoom_inspect")) {
-                        Icon(Icons.Default.ZoomIn, contentDescription = "Zoom Inspect", tint = if (inspectZoom) EmeraldAccent else Color.White)
-                    }
-                    IconButton(onClick = { viewModel.toggleMasterMute() }, modifier = Modifier.testTag("editor_mute_toggle")) {
-                        Icon(
-                            if (masterMuted) Icons.AutoMirrored.Filled.VolumeOff else Icons.AutoMirrored.Filled.VolumeUp,
-                            contentDescription = "Mute Audio",
-                            tint = if (masterMuted) CoralPrimary else Color.White
-                        )
-                    }
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .background(Color(0xFF1D2434))
-                            .clickable { viewModel.openTool(EditorToolId.CANVAS) }
-                            .padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(Icons.Default.AspectRatio, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(project.aspectRatio.label, style = MaterialTheme.typography.labelLarge, color = Color.White)
-                    }
-                    Spacer(modifier = Modifier.weight(1f))
-                    Row(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(SkyBlueAction)
-                            .testTag("editor_export_button")
-                            .clickable { viewModel.openTool(EditorToolId.EXPORT) }
-                            .padding(horizontal = 12.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text("Export", style = MaterialTheme.typography.labelLarge, color = Color.White, fontWeight = FontWeight.Bold)
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Icon(Icons.Default.Upload, contentDescription = "Export", tint = Color.White, modifier = Modifier.size(16.dp))
-                    }
-                }
+                EditorNormalTopBar(
+                    aspectLabel = project.aspectRatio.label,
+                    inspectZoom = inspectZoom,
+                    masterMuted = masterMuted,
+                    onBack = onBack,
+                    onToggleZoom = { viewModel.toggleInspectZoom() },
+                    onToggleMute = { viewModel.toggleMasterMute() },
+                    onOpenCanvas = { viewModel.openTool(EditorToolId.CANVAS) },
+                    onOpenExport = { viewModel.openTool(EditorToolId.EXPORT) }
+                )
+            }
+
+            if (project.mode == ProjectMode.VIDEO) {
+                FilmstripSprocketRow()
             }
 
             // PREVIEW VIEWPORT (OpenGL ES 3.2 GLSurfaceView + Active Canvas Tool Overlay)
@@ -287,7 +214,7 @@ fun EditScreenUiService(
                 )
 
                 // Interactive Canvas Overlays matching active tool
-                if (selectedLayer != null) {
+                if (selectedLayer != null && !eyedropperActive) {
                     when (activeTool) {
                         EditorToolId.GREEN_SCREEN -> {
                             GreenScreenCanvasReticle(selectedLayer.greenScreen) { rx, ry ->
@@ -307,7 +234,10 @@ fun EditScreenUiService(
                             }
                         }
                         EditorToolId.MOSAIC -> {
-                            MosaicCanvasOverlay(selectedLayer.mosaic) { nextMosaic ->
+                            MosaicCanvasOverlay(
+                                mosaic = selectedLayer.mosaic,
+                                eraserActive = mosaicEraserActive
+                            ) { nextMosaic ->
                                 viewModel.mutateSelectedLayer(recordUndo = false) { it.copy(mosaic = nextMosaic) }
                             }
                         }
@@ -346,6 +276,26 @@ fun EditScreenUiService(
                                 }
                             )
                         }
+                        EditorToolId.TEXTURE -> {
+                            // Page 5: "control everything using selection service Gesture and this all controller"
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxSize()
+                                    .pointerInput(selectedLayer.id, selectedLayer.textureOverlay) {
+                                        detectTransformGestures { _, pan, zoom, rotation ->
+                                            val cur = selectedLayer.textureOverlay
+                                            val next = cur.copy(
+                                                enabled = true,
+                                                zoom = (cur.zoom * zoom).coerceIn(0.2f, 8f),
+                                                moveX = (cur.moveX + pan.x / size.width.coerceAtLeast(1) * 2f).coerceIn(-2f, 2f),
+                                                moveY = (cur.moveY + pan.y / size.height.coerceAtLeast(1) * 2f).coerceIn(-2f, 2f),
+                                                rotateDeg = (cur.rotateDeg + rotation) % 360f
+                                            )
+                                            viewModel.mutateSelectedLayer(recordUndo = false) { it.copy(textureOverlay = next) }
+                                        }
+                                    }
+                            )
+                        }
                         else -> {
                             SelectionServiceOverlay(
                                 layer = selectedLayer,
@@ -359,7 +309,53 @@ fun EditScreenUiService(
                     }
                 }
 
-                // Bottom-Right Quick Buttons on Viewport (Keyframe Curve & Canvas Fit - Page 2)
+                // Live GPU Eyedropper tap overlay when picking a color directly from rendered canvas
+                if (eyedropperActive) {
+                    Box(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .testTag("eyedropper_canvas_overlay")
+                            .pointerInput(eyedropperActive) {
+                                detectTapGestures { offset ->
+                                    val nx = (offset.x / size.width.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    val ny = (offset.y / size.height.coerceAtLeast(1)).coerceIn(0f, 1f)
+                                    viewModel.sampleCanvasPixelAt(nx, ny)
+                                }
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .align(Alignment.TopCenter)
+                                .padding(top = 12.dp)
+                                .clip(RoundedCornerShape(20.dp))
+                                .background(SkyBlueAction)
+                                .padding(horizontal = 14.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(Icons.Default.Colorize, contentDescription = null, tint = Color.White, modifier = Modifier.size(16.dp))
+                            Text(
+                                "Tap canvas to sample color",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold
+                            )
+                            Text(
+                                "Cancel",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color.Black.copy(alpha = 0.25f))
+                                    .clickable { viewModel.cancelEyedropperPick() }
+                                    .padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                }
+
+                // Bottom-Right Quick Buttons on Viewport (Keyframe Curve & Canvas Fit - Pages 1 & 2)
                 Row(
                     modifier = Modifier
                         .align(Alignment.BottomEnd)
@@ -393,44 +389,21 @@ fun EditScreenUiService(
                 }
             }
 
-            // ACTION TOOLBAR ROW (Undo, Redo, Trash, CenterFit, Play/Pause, Split, Add Keyframe, PIP)
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color(0xFF141822))
-                    .padding(horizontal = 4.dp, vertical = 2.dp),
-                horizontalArrangement = Arrangement.SpaceEvenly,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                IconButton(onClick = { viewModel.undo() }, modifier = Modifier.testTag("action_undo")) {
-                    Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = "Undo", tint = Color.White)
-                }
-                IconButton(onClick = { viewModel.redo() }, modifier = Modifier.testTag("action_redo")) {
-                    Icon(Icons.AutoMirrored.Filled.Redo, contentDescription = "Redo", tint = Color.White)
-                }
-                IconButton(onClick = { viewModel.deleteSelectedLayer() }, modifier = Modifier.testTag("action_delete")) {
-                    Icon(Icons.Default.Delete, contentDescription = "Delete Layer", tint = Color.White)
-                }
-                IconButton(onClick = { viewModel.resetCanvasFit() }, modifier = Modifier.testTag("action_fit")) {
-                    Icon(Icons.Default.CenterFocusStrong, contentDescription = "Fit Canvas", tint = Color.White)
-                }
-                IconButton(onClick = { viewModel.togglePlayPause() }, modifier = Modifier.testTag("action_play_pause")) {
-                    Icon(
-                        if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                        contentDescription = "Play/Pause",
-                        tint = EmeraldAccent
-                    )
-                }
-                IconButton(onClick = { viewModel.splitSelectedLayerAtPlayhead() }, modifier = Modifier.testTag("action_split")) {
-                    Icon(Icons.Default.ContentCut, contentDescription = "Split Layer", tint = Color.White)
-                }
-                IconButton(onClick = { viewModel.addKeyframeAtPlayhead() }, modifier = Modifier.testTag("action_add_keyframe")) {
-                    Icon(Icons.Default.Timeline, contentDescription = "Add Keyframe", tint = Color.White)
-                }
-                IconButton(onClick = onPickMediaLayer, modifier = Modifier.testTag("action_pip")) {
-                    Icon(Icons.Default.PictureInPictureAlt, contentDescription = "Add PIP", tint = Color.White)
-                }
+            if (project.mode == ProjectMode.VIDEO) {
+                FilmstripSprocketRow()
             }
+
+            EditorActionToolbar(
+                isPlaying = isPlaying,
+                onUndo = { viewModel.undo() },
+                onRedo = { viewModel.redo() },
+                onDelete = { viewModel.deleteSelectedLayer() },
+                onResetFit = { viewModel.resetCanvasFit() },
+                onTogglePlay = { viewModel.togglePlayPause() },
+                onSplit = { viewModel.splitSelectedLayerAtPlayhead() },
+                onAddKeyframe = { viewModel.addKeyframeAtPlayhead() },
+                onAddPip = onPickMediaLayer
+            )
 
             // EITHER ACTIVE TOOL PANEL OR DEFAULT TOOL DOCK + TIMELINE
             if (activeTool != EditorToolId.NONE && activeTool != EditorToolId.EXPORT) {
@@ -456,6 +429,7 @@ fun EditScreenUiService(
                         eraserOpacity = eraserOpacity,
                         eraserHardness = eraserHardness,
                         eraserRestore = eraserRestore,
+                        mosaicEraserActive = mosaicEraserActive,
                         onPickTextureImage = onPickTextureImage,
                         onPickBackgroundImage = onPickBackgroundImage,
                         onImportAudioFile = onImportAudioFile,
@@ -464,171 +438,25 @@ fun EditScreenUiService(
                     )
                 }
             } else {
-                // SCROLLABLE TOOL DOCK (All unified tools mapped via EditorToolId)
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFF111520))
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 8.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    EditorToolId.dockToolsFor(project.mode).forEach { tool ->
-                        ToolDockItem(
-                            tool = tool,
-                            icon = toolIcon(tool),
-                            onClick = { viewModel.openTool(tool) }
-                        )
-                    }
-                }
+                EditorToolDock(
+                    tools = EditorToolId.dockToolsFor(project.mode),
+                    onSelectTool = { viewModel.openTool(it) }
+                )
 
-                // MULTI-TRACK TIMELINE (Page 2 & Page 1 GroupMode 1s hold)
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .background(Color(0xFF0D1018))
-                        .padding(horizontal = 8.dp, vertical = 6.dp)
-                ) {
-                    // Time readout + scrubber
-                    val totalMs = project.totalDurationMs.coerceAtLeast(1000L)
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = formatTimecode(currentTimeMs),
-                            style = MaterialTheme.typography.labelMedium,
-                            color = Color.White,
-                            modifier = Modifier.padding(end = 8.dp)
-                        )
-                        Slider(
-                            value = currentTimeMs.toFloat(),
-                            onValueChange = { viewModel.seekTo(it.toLong()) },
-                            valueRange = 0f..totalMs.toFloat(),
-                            modifier = Modifier.weight(1f).height(26.dp)
-                        )
-                    }
-
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(min = 120.dp, max = 180.dp)
-                    ) {
-                        // Left Red '+' Add Media button
-                        Box(
-                            modifier = Modifier
-                                .padding(end = 8.dp, top = 4.dp)
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(12.dp))
-                                .background(CoralPrimary)
-                                .testTag("timeline_add_media_button")
-                                .clickable(onClick = onPickMediaLayer),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = "Add Layer", tint = Color.White)
-                        }
-
-                        // Layer rows
-                        LazyColumn(
-                            modifier = Modifier.weight(1f),
-                            verticalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            itemsIndexed(project.layers, key = { _, l -> l.id }) { idx, layer ->
-                                val isSel = layer.id == selectedLayer?.id
-                                val isGroupSel = layer.id in groupSelectedIds
-                                Row(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(36.dp),
-                                    verticalAlignment = Alignment.CenterVertically
-                                ) {
-                                    // Left control pill: Visibility Eye OR GroupMode Checkbox (1s hold opens GroupMode!)
-                                    Box(
-                                        modifier = Modifier
-                                            .width(46.dp)
-                                            .fillMaxHeight()
-                                            .clip(RoundedCornerShape(18.dp))
-                                            .background(
-                                                if (isGroupSel) EmeraldGroupBar else Color(0xFF191F2D)
-                                            )
-                                            .testTag("layer_left_pill_${layer.id}")
-                                            .combinedClickable(
-                                                onClick = {
-                                                    if (groupModeActive) {
-                                                        viewModel.toggleGroupSelection(layer.id)
-                                                    } else {
-                                                        viewModel.toggleLayerVisibility(layer.id)
-                                                    }
-                                                },
-                                                onLongClick = {
-                                                    viewModel.enterGroupModeWithLayer(layer.id)
-                                                }
-                                            ),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        if (groupModeActive) {
-                                            Icon(
-                                                imageVector = if (isGroupSel) Icons.Default.Check else Icons.Default.Layers,
-                                                contentDescription = "Group Select",
-                                                tint = if (isGroupSel) Color.Black else Color.White,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        } else {
-                                            Icon(
-                                                imageVector = if (layer.visible) Icons.Default.Visibility else Icons.Default.VisibilityOff,
-                                                contentDescription = "Toggle Visibility",
-                                                tint = if (layer.visible) Color.White else Color.Gray,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                        }
-                                    }
-
-                                    Spacer(modifier = Modifier.width(6.dp))
-
-                                    // Layer Track Bar
-                                    Row(
-                                        modifier = Modifier
-                                            .weight(1f)
-                                            .fillMaxHeight()
-                                            .clip(RoundedCornerShape(8.dp))
-                                            .background(layerColor(layer.type))
-                                            .border(
-                                                width = if (isSel) 2.dp else 0.dp,
-                                                color = if (isSel) Color.White else Color.Transparent,
-                                                shape = RoundedCornerShape(8.dp)
-                                            )
-                                            .testTag("timeline_layer_${layer.id}")
-                                            .clickable { viewModel.selectLayer(layer.id) }
-                                            .padding(horizontal = 10.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Text(
-                                            text = layer.name,
-                                            style = MaterialTheme.typography.labelMedium,
-                                            color = Color.White,
-                                            maxLines = 1,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        if (layer.keyframes.isNotEmpty()) {
-                                            Icon(
-                                                Icons.Default.Timeline,
-                                                contentDescription = null,
-                                                tint = Color(0xFFFFC107),
-                                                modifier = Modifier.size(14.dp).padding(end = 4.dp)
-                                            )
-                                        }
-                                        IconButton(
-                                            onClick = { viewModel.moveLayerOrder(layer.id, if (idx > 0) -1 else 1) },
-                                            modifier = Modifier.size(24.dp)
-                                        ) {
-                                            Icon(Icons.Default.DragHandle, contentDescription = "Reorder", tint = Color.White.copy(alpha = 0.7f), modifier = Modifier.size(16.dp))
-                                        }
-                                    }
-                                }
-                            }
-                        }
-                    }
-                }
+                EditorTimelinePanel(
+                    project = project,
+                    selectedLayer = selectedLayer,
+                    currentTimeMs = currentTimeMs,
+                    groupModeActive = groupModeActive,
+                    groupSelectedIds = groupSelectedIds,
+                    onSeek = { viewModel.seekTo(it) },
+                    onAddLayer = onPickMediaLayer,
+                    onSelectLayer = { viewModel.selectLayer(it) },
+                    onToggleVisibility = { viewModel.toggleLayerVisibility(it) },
+                    onEnterGroupMode = { viewModel.enterGroupModeWithLayer(it) },
+                    onToggleGroupSelect = { viewModel.toggleGroupSelection(it) },
+                    onMoveOrder = { id, dir -> viewModel.moveLayerOrder(id, dir) }
+                )
             }
         }
 
@@ -677,7 +505,7 @@ private fun ActiveToolPanelContent(
     tool: EditorToolId,
     viewModel: StudioEditorViewModel,
     selectedLayer: StudioLayer?,
-    active3dTab: com.example.model.ThreeDAxisTab,
+    active3dTab: ThreeDAxisTab,
     audioTracks: List<com.example.model.AudioTrackItem>,
     audioSort: com.example.model.SortOption,
     fonts: List<com.example.model.FontItem>,
@@ -686,11 +514,12 @@ private fun ActiveToolPanelContent(
     drawOpacity: Float,
     drawHardness: Float,
     drawStabilizer: Float,
-    drawStyle: com.example.model.BrushStyle,
+    drawStyle: BrushStyle,
     eraserSize: Float,
     eraserOpacity: Float,
     eraserHardness: Float,
     eraserRestore: Boolean,
+    mosaicEraserActive: Boolean,
     onPickTextureImage: () -> Unit,
     onPickBackgroundImage: () -> Unit,
     onImportAudioFile: () -> Unit,
@@ -760,7 +589,7 @@ private fun ActiveToolPanelContent(
             onClose = { viewModel.closeTool() }
         )
         EditorToolId.SPEED -> SpeedServicePanel(
-            speed = selectedLayer?.speed ?: com.example.model.SpeedParams(),
+            speed = selectedLayer?.speed ?: SpeedParams(),
             onUpdate = { sp -> viewModel.mutateSelectedLayer { it.copy(speed = sp) } },
             onClose = { viewModel.closeTool() }
         )
@@ -772,7 +601,7 @@ private fun ActiveToolPanelContent(
                         Icon(Icons.Default.Check, contentDescription = "Done", tint = EmeraldAccent)
                     }
                 }
-                val latestCurve = selectedLayer?.keyframes?.lastOrNull()?.easing ?: com.example.model.CubicBezierCurve()
+                val latestCurve = selectedLayer?.keyframes?.lastOrNull()?.easing ?: CubicBezierCurve()
                 KeyframeCubicGraphPanel(
                     curve = latestCurve,
                     title = "Curve",
@@ -781,29 +610,43 @@ private fun ActiveToolPanelContent(
             }
         }
         EditorToolId.MASK -> MaskingServicePanel(
-            mask = selectedLayer?.mask ?: com.example.model.MaskParams(),
+            mask = selectedLayer?.mask ?: MaskParams(),
             onUpdate = { mk -> viewModel.mutateSelectedLayer { it.copy(mask = mk) } },
             onClose = { viewModel.closeTool() }
         )
         EditorToolId.ADJUST -> AdjustOptionPanel(
-            params = selectedLayer?.adjust ?: com.example.model.AdjustParams(),
+            params = selectedLayer?.adjust ?: AdjustParams(),
             onUpdate = { adj -> viewModel.mutateSelectedLayer { it.copy(adjust = adj) } },
             onClose = { viewModel.closeTool() }
         )
         EditorToolId.BACKGROUND -> CanvasBackgroundPanel(
             config = project.background,
             onPickBackgroundImage = onPickBackgroundImage,
+            onStartEyedropper = { cb -> viewModel.startEyedropperPick(cb) },
             onUpdate = { bg -> viewModel.mutateProject { it.copy(background = bg) } },
             onClose = { viewModel.closeTool() }
         )
-        EditorToolId.GREEN_SCREEN -> GreenScreenRemovePanel(
-            params = selectedLayer?.greenScreen ?: com.example.model.GreenScreenParams(),
-            onUpdate = { gs -> viewModel.mutateSelectedLayer { it.copy(greenScreen = gs) } },
-            onClose = { viewModel.closeTool() }
-        )
+        EditorToolId.GREEN_SCREEN -> {
+            val gs = selectedLayer?.greenScreen ?: GreenScreenParams()
+            GreenScreenRemovePanel(
+                params = gs,
+                onPickColorSample = {
+                    viewModel.sampleCanvasPixelAt(gs.reticleX, gs.reticleY) { sampled ->
+                        viewModel.mutateSelectedLayer { it.copy(greenScreen = it.greenScreen.copy(enabled = true, keyColorArgb = sampled)) }
+                    }
+                },
+                onAddSecondaryColorSample = {
+                    viewModel.sampleCanvasPixelAt(gs.reticleX, gs.reticleY) { sampled ->
+                        viewModel.mutateSelectedLayer { it.copy(greenScreen = it.greenScreen.copy(enabled = true, secondaryKeyColorArgb = sampled)) }
+                    }
+                },
+                onUpdate = { nextGs -> viewModel.mutateSelectedLayer { it.copy(greenScreen = nextGs) } },
+                onClose = { viewModel.closeTool() }
+            )
+        }
         EditorToolId.CROP -> CropServicePanel(
-            crop = selectedLayer?.crop ?: com.example.model.CropParams(),
-            transform = selectedLayer?.transform ?: com.example.model.LayerTransform(),
+            crop = selectedLayer?.crop ?: CropParams(),
+            transform = selectedLayer?.transform ?: LayerTransform(),
             onUpdateCrop = { cp -> viewModel.mutateSelectedLayer { it.copy(crop = cp) } },
             onUpdateTransform = { tr -> viewModel.mutateSelectedLayer { it.copy(transform = tr) } },
             onUndo = { viewModel.undo() },
@@ -814,7 +657,7 @@ private fun ActiveToolPanelContent(
             onClose = { viewModel.closeTool() }
         )
         EditorToolId.TEXTURE -> TextureTabPanel(
-            params = selectedLayer?.textureOverlay ?: com.example.model.TextureOverlayParams(),
+            params = selectedLayer?.textureOverlay ?: TextureOverlayParams(),
             onPickTexture = onPickTextureImage,
             onUpdate = { tx -> viewModel.mutateSelectedLayer { it.copy(textureOverlay = tx) } },
             onClose = { viewModel.closeTool() }
@@ -824,7 +667,7 @@ private fun ActiveToolPanelContent(
             brushOpacity = eraserOpacity,
             brushHardness = eraserHardness,
             isRestoreMode = eraserRestore,
-            maskParams = selectedLayer?.eraserMask ?: com.example.model.EraserMaskParams(),
+            maskParams = selectedLayer?.eraserMask ?: EraserMaskParams(),
             onBrushSizeChange = { viewModel.setEraserParams(size = it) },
             onBrushOpacityChange = { viewModel.setEraserParams(opacity = it) },
             onBrushHardnessChange = { viewModel.setEraserParams(hardness = it) },
@@ -840,7 +683,7 @@ private fun ActiveToolPanelContent(
         )
         EditorToolId.THREE_D -> ThreeDServicePanel(
             activeTab = active3dTab,
-            params = selectedLayer?.threeD ?: com.example.model.ThreeDParams(),
+            params = selectedLayer?.threeD ?: ThreeDParams(),
             onTabChange = { viewModel.set3dTab(it) },
             onUpdate = { td -> viewModel.mutateSelectedLayer { it.copy(threeD = td) } },
             onUndo = { viewModel.undo() },
@@ -848,24 +691,28 @@ private fun ActiveToolPanelContent(
             onClose = { viewModel.closeTool() }
         )
         EditorToolId.EFFECT -> EffectServicePanel(
-            effects = selectedLayer?.effects ?: com.example.model.EffectParams(),
+            effects = selectedLayer?.effects ?: EffectParams(),
+            onStartEyedropper = { cb -> viewModel.startEyedropperPick(cb) },
             onUpdate = { ef -> viewModel.mutateSelectedLayer { it.copy(effects = ef) } },
             onClose = { viewModel.closeTool() }
         )
         EditorToolId.MOSAIC -> MosaicServicePanel(
-            mosaic = selectedLayer?.mosaic ?: com.example.model.MosaicParams(),
+            mosaic = selectedLayer?.mosaic ?: MosaicParams(),
+            eraserActive = mosaicEraserActive,
+            onEraserActiveChange = { viewModel.setMosaicEraserActive(it) },
             onUpdate = { mo -> viewModel.mutateSelectedLayer { it.copy(mosaic = mo) } },
             onUndo = { viewModel.undo() },
             onRedo = { viewModel.redo() },
             onClose = { viewModel.closeTool() }
         )
         EditorToolId.BLEND -> BlendModePanel(
-            blend = selectedLayer?.blend ?: com.example.model.BlendParams(),
+            blend = selectedLayer?.blend ?: BlendParams(),
+            onStartEyedropper = { cb -> viewModel.startEyedropperPick(cb) },
             onUpdate = { bl -> viewModel.mutateSelectedLayer { it.copy(blend = bl) } },
             onClose = { viewModel.closeTool() }
         )
         EditorToolId.PERSPECTIVE -> PerspectiveServicePanel(
-            persp = selectedLayer?.perspective ?: com.example.model.PerspectiveParams(),
+            persp = selectedLayer?.perspective ?: PerspectiveParams(),
             onUpdate = { ps -> viewModel.mutateSelectedLayer { it.copy(perspective = ps) } },
             onClose = { viewModel.closeTool() }
         )
@@ -881,61 +728,4 @@ private fun ActiveToolPanelContent(
         )
         else -> Unit
     }
-}
-
-@Composable
-private fun ToolDockItem(
-    tool: EditorToolId,
-    icon: ImageVector,
-    onClick: () -> Unit
-) {
-    Column(
-        horizontalAlignment = Alignment.CenterHorizontally,
-        modifier = Modifier
-            .clip(RoundedCornerShape(10.dp))
-            .testTag("dock_tool_${tool.name.lowercase()}")
-            .clickable(onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 6.dp)
-    ) {
-        Icon(icon, contentDescription = tool.label, tint = Color.White, modifier = Modifier.size(22.dp))
-        Spacer(modifier = Modifier.height(3.dp))
-        Text(tool.label, style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.85f))
-    }
-}
-
-private fun toolIcon(tool: EditorToolId): ImageVector = when (tool) {
-    EditorToolId.AUDIO -> Icons.Default.MusicNote
-    EditorToolId.TEXT -> Icons.Default.TextFields
-    EditorToolId.DRAWING -> Icons.Default.Brush
-    EditorToolId.SPEED -> Icons.Default.Speed
-    EditorToolId.MASK -> Icons.Default.FilterBAndW
-    EditorToolId.ADJUST -> Icons.Default.Tune
-    EditorToolId.BACKGROUND -> Icons.Default.Wallpaper
-    EditorToolId.GREEN_SCREEN -> Icons.Default.AutoFixHigh
-    EditorToolId.CROP -> Icons.Default.Crop
-    EditorToolId.TEXTURE -> Icons.Default.Texture
-    EditorToolId.ERASER -> Icons.Default.AutoFixHigh
-    EditorToolId.THREE_D -> Icons.Default.ViewInAr
-    EditorToolId.EFFECT -> Icons.Default.BlurOn
-    EditorToolId.MOSAIC -> Icons.Default.BlurOn
-    EditorToolId.BLEND -> Icons.Default.Layers
-    EditorToolId.PERSPECTIVE -> Icons.Default.Transform
-    EditorToolId.CANVAS -> Icons.Default.AspectRatio
-    else -> Icons.Default.Tune
-}
-
-private fun layerColor(type: LayerType): Color = when (type) {
-    LayerType.VIDEO -> Color(0xFF28436B)
-    LayerType.PHOTO -> Color(0xFF3E3868)
-    LayerType.TEXT -> Color(0xFF6A385E)
-    LayerType.DRAWING -> Color(0xFF4F5D99)
-    LayerType.AUDIO -> Color(0xFF1E6655)
-}
-
-private fun formatTimecode(ms: Long): String {
-    val totalSec = (ms / 1000L).coerceAtLeast(0L)
-    val hrs = totalSec / 3600L
-    val mins = (totalSec % 3600L) / 60L
-    val secs = totalSec % 60L
-    return String.format(Locale.US, "%02d:%02d:%02d", hrs, mins, secs)
 }

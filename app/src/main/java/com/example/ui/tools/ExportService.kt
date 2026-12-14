@@ -14,20 +14,25 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Audiotrack
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -56,6 +61,8 @@ import java.util.Locale
 /**
  * ExportService.kt (Page 6)
  * Drives VideoExportEngine32 (OpenGL ES 3.2 + EGL14 + MediaCodec + MediaMuxer).
+ * Matches PDF Page 6 alternating dark/light bands, wheel arrow pickers, segmented Codec pill,
+ * bitrate/size readout, Audio Only / Current Frame radio rows, and CTA button.
  */
 @Composable
 fun ExportServiceSheet(
@@ -79,251 +86,368 @@ fun ExportServiceSheet(
         (config.bitrateMbps * secs / 8f).coerceAtLeast(0.5f)
     }
 
+    val resolutions = ExportResolution.entries
+    val fpsOptions = listOf(60, 50, 30, 24)
+
     Surface(
         shape = RoundedCornerShape(topStart = 22.dp, topEnd = 22.dp),
-        color = MaterialTheme.colorScheme.surface,
+        color = Color(0xFFF6F8FC),
         modifier = Modifier
             .fillMaxWidth()
             .navigationBarsPadding()
     ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalArrangement = Arrangement.spacedBy(12.dp)
-        ) {
-            Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Top Dark Header Bar (Page 6)
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF0E1118))
+                    .padding(horizontal = 8.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 IconButton(
                     onClick = onDismiss,
                     enabled = !progressState.isExporting,
                     modifier = Modifier.testTag("export_close_button")
                 ) {
-                    Icon(Icons.Default.Close, contentDescription = "Close")
+                    Icon(Icons.Default.Close, contentDescription = "Close", tint = Color.White)
                 }
-                Text("Save", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+                Text("Save", style = MaterialTheme.typography.titleMedium, color = Color.White, fontWeight = FontWeight.Bold, modifier = Modifier.weight(1f))
+            }
+
+            // Light Available Space Band
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFFF6F8FC))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text("Available Space", style = MaterialTheme.typography.bodyMedium, color = Color(0xFF1A1E29))
                 Text(
-                    String.format(Locale.US, "Available Space  %.1f GB", freeGb),
-                    style = MaterialTheme.typography.labelMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    String.format(Locale.US, "%.1fGB", freeGb),
+                    style = MaterialTheme.typography.titleMedium,
+                    color = Color(0xFF1A1E29),
+                    fontWeight = FontWeight.SemiBold
                 )
             }
 
-            // Format: MP4 | PNG
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
+            // Dark Format + Resolution + Frame Rate Band
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF11141C))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                Text("Format", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
-                ExportFormat.entries.forEach { fmt ->
-                    val selected = config.format == fmt
-                    Box(
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(8.dp))
-                            .border(
-                                width = if (selected) 2.dp else 1.dp,
-                                color = if (selected) CoralPrimary else MaterialTheme.colorScheme.outline,
-                                shape = RoundedCornerShape(8.dp)
-                            )
-                            .clickable(enabled = !progressState.isExporting) {
-                                config = config.copy(
-                                    format = fmt,
-                                    modeOption = if (fmt == ExportFormat.PNG) ExportModeOption.CURRENT_FRAME_PNG else ExportModeOption.VIDEO_FULL
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Text("Format", style = MaterialTheme.typography.bodyMedium, color = Color.White, modifier = Modifier.weight(1f))
+                    ExportFormat.entries.forEach { fmt ->
+                        val selected = config.format == fmt
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .border(
+                                    width = if (selected) 2.dp else 0.dp,
+                                    color = if (selected) Color(0xFFE53935) else Color.Transparent,
+                                    shape = RoundedCornerShape(6.dp)
                                 )
-                            }
-                            .padding(horizontal = 16.dp, vertical = 8.dp)
-                    ) {
-                        Text(fmt.label, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
-                }
-            }
-
-            // Resolution & Frame Rate pickers
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Resolution", style = MaterialTheme.typography.labelLarge)
-                    ExportResolution.entries.forEach { res ->
-                        val sel = config.resolution == res
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
-                                .testTag("export_res_${res.name.lowercase()}")
-                                .clickable(enabled = !progressState.isExporting) { config = config.copy(resolution = res) }
-                                .padding(vertical = 8.dp, horizontal = 10.dp),
-                            contentAlignment = Alignment.Center
+                                .clickable(enabled = !progressState.isExporting) {
+                                    config = config.copy(
+                                        format = fmt,
+                                        modeOption = if (fmt == ExportFormat.PNG) ExportModeOption.CURRENT_FRAME_PNG else ExportModeOption.VIDEO_FULL
+                                    )
+                                }
+                                .padding(horizontal = 12.dp, vertical = 4.dp)
                         ) {
-                            Text(
-                                res.label,
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
+                            Text(fmt.label, style = MaterialTheme.typography.titleLarge, color = Color.White, fontWeight = FontWeight.ExtraBold)
                         }
                     }
                 }
 
-                Column(modifier = Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    Text("Frame Rate", style = MaterialTheme.typography.labelLarge)
-                    listOf(60, 50, 30, 24).forEach { fps ->
-                        val sel = config.frameRate == fps
-                        Box(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(if (sel) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceVariant)
-                                .testTag("export_fps_$fps")
-                                .clickable(enabled = !progressState.isExporting) { config = config.copy(frameRate = fps) }
-                                .padding(vertical = 8.dp, horizontal = 10.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                "$fps",
-                                style = MaterialTheme.typography.labelLarge,
-                                color = if (sel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                    }
-                }
-            }
-
-            // Codec selector: H.264/AVC | H.265/HEVC
-            Text("Codec", style = MaterialTheme.typography.labelLarge)
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                ExportCodec.entries.forEach { codec ->
-                    val sel = config.codec == codec
-                    val enabled = !progressState.isExporting && (codec == ExportCodec.H264 || capabilities.supportsHevcEncoder)
-                    Box(
-                        modifier = Modifier
-                            .weight(1f)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(if (sel) Color(0xFF1E2B48) else MaterialTheme.colorScheme.surfaceVariant)
-                            .border(
-                                if (sel) 1.5.dp else 0.dp,
-                                if (sel) EmeraldAccent else Color.Transparent,
-                                RoundedCornerShape(10.dp)
-                            )
-                            .clickable(enabled = enabled) { config = config.copy(codec = codec) }
-                            .padding(vertical = 10.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            codec.label + if (codec == ExportCodec.H265 && !capabilities.supportsHevcEncoder) " (N/A)" else "",
-                            style = MaterialTheme.typography.labelLarge,
-                            color = if (sel) Color.White else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
-            }
-
-            // Bitrate slider
-            Column {
-                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                    Text("Low", style = MaterialTheme.typography.labelSmall)
-                    Text(
-                        String.format(Locale.US, "Bitrate: %.2f Mbps  •  about %.1f MB | %.1f GB free", config.bitrateMbps, estSizeMb, freeGb),
-                        style = MaterialTheme.typography.labelMedium
+                // Wheel-style Resolution & Frame Rate pickers with ▲ / ▼ arrows
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    val resIdx = resolutions.indexOf(config.resolution).coerceAtLeast(0)
+                    WheelColumnPicker(
+                        title = "Resolution",
+                        items = resolutions.map { it.label },
+                        selectedIndex = resIdx,
+                        enabled = !progressState.isExporting,
+                        tagPrefix = "export_res",
+                        modifier = Modifier.weight(1f),
+                        onSelectIndex = { idx -> config = config.copy(resolution = resolutions[idx]) }
                     )
-                    Text("High", style = MaterialTheme.typography.labelSmall)
+
+                    val fpsIdx = fpsOptions.indexOf(config.frameRate).coerceAtLeast(0)
+                    WheelColumnPicker(
+                        title = "Frame Rate",
+                        items = fpsOptions.map { "$it" },
+                        selectedIndex = fpsIdx,
+                        enabled = !progressState.isExporting,
+                        tagPrefix = "export_fps",
+                        modifier = Modifier.weight(1f),
+                        onSelectIndex = { idx -> config = config.copy(frameRate = fpsOptions[idx]) }
+                    )
                 }
+            }
+
+            // Light Codec Segmented Section
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFFF6F8FC))
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                Text("Codec", style = MaterialTheme.typography.titleMedium, color = Color(0xFF1A1E29))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(Color(0xFFE7ECF4))
+                        .padding(3.dp),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    ExportCodec.entries.forEach { codec ->
+                        val sel = config.codec == codec
+                        val enabled = !progressState.isExporting && (codec == ExportCodec.H264 || capabilities.supportsHevcEncoder)
+                        Box(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (sel) Color(0xFF151C2F) else Color.White)
+                                .clickable(enabled = enabled) { config = config.copy(codec = codec) }
+                                .padding(vertical = 10.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                codec.label + if (codec == ExportCodec.H265 && !capabilities.supportsHevcEncoder) " (N/A)" else "",
+                                style = MaterialTheme.typography.labelLarge,
+                                color = if (sel) Color(0xFF4EC2FF) else Color(0xFF2B3140),
+                                fontWeight = FontWeight.SemiBold
+                            )
+                        }
+                    }
+                }
+            }
+
+            // Dark Bitrate Slider Band
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF11141C))
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
                 Slider(
                     value = config.bitrateMbps,
                     onValueChange = { config = config.copy(bitrateMbps = it) },
                     valueRange = 2f..35f,
-                    enabled = !progressState.isExporting
+                    enabled = !progressState.isExporting,
+                    colors = SliderDefaults.colors(thumbColor = Color.White, activeTrackColor = Color.White, inactiveTrackColor = Color(0xFF343B4D))
+                )
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                    Text("Low", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f))
+                    Text("High", style = MaterialTheme.typography.labelSmall, color = Color.White.copy(alpha = 0.7f))
+                }
+                Spacer(modifier = Modifier.height(6.dp))
+                Text(
+                    String.format(Locale.US, "Bitrate: %.2fMbps", config.bitrateMbps),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = Color.White
+                )
+                Text(
+                    String.format(Locale.US, "about %.1fMB  |  %.2f GB free", estSizeMb, freeGb),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = Color.White.copy(alpha = 0.72f)
                 )
             }
 
-            // Audio Only / Current Frame as PNG radio options
-            Row(
+            // Light Audio Only / PNG Radio Options + Save CTA
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .clickable(enabled = !progressState.isExporting) {
-                        config = config.copy(
-                            modeOption = if (config.modeOption == ExportModeOption.AUDIO_ONLY) {
-                                ExportModeOption.VIDEO_FULL
-                            } else ExportModeOption.AUDIO_ONLY
-                        )
-                    },
-                verticalAlignment = Alignment.CenterVertically
+                    .background(Color(0xFFF6F8FC))
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
             ) {
-                RadioButton(
+                ExportRadioOptionRow(
                     selected = config.modeOption == ExportModeOption.AUDIO_ONLY,
+                    icon = Icons.Default.Audiotrack,
+                    title = "Audio Only",
+                    subtitle = "AAC • 192 kbps • 44.1 kHz • Stereo",
+                    trailingArrow = true,
                     onClick = {
-                        config = config.copy(
-                            modeOption = if (config.modeOption == ExportModeOption.AUDIO_ONLY) ExportModeOption.VIDEO_FULL else ExportModeOption.AUDIO_ONLY
-                        )
+                        if (!progressState.isExporting) {
+                            config = config.copy(
+                                modeOption = if (config.modeOption == ExportModeOption.AUDIO_ONLY) ExportModeOption.VIDEO_FULL else ExportModeOption.AUDIO_ONLY
+                            )
+                        }
                     }
                 )
-                Icon(Icons.Default.Audiotrack, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Column {
-                    Text("Audio Only", style = MaterialTheme.typography.bodyLarge)
-                    Text("AAC • 192 kbps • 44.1 kHz • Stereo", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
 
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clickable(enabled = !progressState.isExporting) {
-                        config = config.copy(
-                            modeOption = if (config.modeOption == ExportModeOption.CURRENT_FRAME_PNG) {
-                                ExportModeOption.VIDEO_FULL
-                            } else ExportModeOption.CURRENT_FRAME_PNG
-                        )
-                    },
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                RadioButton(
+                ExportRadioOptionRow(
                     selected = config.modeOption == ExportModeOption.CURRENT_FRAME_PNG,
+                    icon = Icons.Default.Image,
+                    title = "Current Frame as PNG",
+                    subtitle = null,
+                    trailingArrow = false,
                     onClick = {
-                        config = config.copy(
-                            modeOption = if (config.modeOption == ExportModeOption.CURRENT_FRAME_PNG) ExportModeOption.VIDEO_FULL else ExportModeOption.CURRENT_FRAME_PNG
-                        )
+                        if (!progressState.isExporting) {
+                            config = config.copy(
+                                modeOption = if (config.modeOption == ExportModeOption.CURRENT_FRAME_PNG) ExportModeOption.VIDEO_FULL else ExportModeOption.CURRENT_FRAME_PNG
+                            )
+                        }
                     }
                 )
-                Icon(Icons.Default.Image, contentDescription = null)
-                Spacer(modifier = Modifier.width(8.dp))
-                Text("Current Frame as PNG", style = MaterialTheme.typography.bodyLarge)
-            }
 
-            if (progressState.isExporting || progressState.outputUri != null || progressState.errorMessage != null) {
-                Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    if (progressState.isExporting) {
-                        LinearProgressIndicator(
-                            progress = { progressState.progress },
-                            modifier = Modifier.fillMaxWidth()
+                if (progressState.isExporting || progressState.outputUri != null || progressState.errorMessage != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        if (progressState.isExporting) {
+                            LinearProgressIndicator(progress = { progressState.progress }, modifier = Modifier.fillMaxWidth())
+                        }
+                        Text(
+                            text = progressState.errorMessage ?: progressState.statusMessage,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (progressState.errorMessage != null) CoralPrimary else EmeraldAccent
                         )
                     }
-                    Text(
-                        text = progressState.errorMessage ?: progressState.statusMessage,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (progressState.errorMessage != null) CoralPrimary else EmeraldAccent
-                    )
                 }
-            }
 
-            Button(
-                onClick = { onStartExport(config) },
-                enabled = !progressState.isExporting,
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color.Black),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .height(50.dp)
-                    .testTag("export_save_button")
-            ) {
-                val cta = when (config.modeOption) {
-                    ExportModeOption.AUDIO_ONLY -> "Export Audio"
-                    ExportModeOption.CURRENT_FRAME_PNG -> "Save Current Frame as PNG"
-                    ExportModeOption.VIDEO_FULL -> "Save as Video"
+                Button(
+                    onClick = { onStartExport(config) },
+                    enabled = !progressState.isExporting,
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color.White, contentColor = Color(0xFF141923)),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .border(1.dp, Color(0xFFE0E5EE), RoundedCornerShape(14.dp))
+                        .testTag("export_save_button")
+                ) {
+                    val cta = when (config.modeOption) {
+                        ExportModeOption.AUDIO_ONLY -> "Export Audio"
+                        ExportModeOption.CURRENT_FRAME_PNG -> "Save Current Frame as PNG"
+                        ExportModeOption.VIDEO_FULL -> "Save as Video"
+                    }
+                    Text(if (progressState.isExporting) "Rendering on GPU..." else cta, fontWeight = FontWeight.Bold)
                 }
-                Text(if (progressState.isExporting) "Rendering on GPU..." else cta, fontWeight = FontWeight.Bold)
             }
+        }
+    }
+}
+
+@Composable
+private fun WheelColumnPicker(
+    title: String,
+    items: List<String>,
+    selectedIndex: Int,
+    enabled: Boolean,
+    tagPrefix: String,
+    modifier: Modifier = Modifier,
+    onSelectIndex: (Int) -> Unit
+) {
+    Column(modifier = modifier, verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(title, style = MaterialTheme.typography.labelMedium, color = Color.White)
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(10.dp))
+                .background(Color(0xFF1C2029))
+                .padding(vertical = 4.dp, horizontal = 6.dp)
+        ) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally, modifier = Modifier.fillMaxWidth()) {
+                Icon(
+                    Icons.Default.KeyboardArrowUp,
+                    contentDescription = "Previous",
+                    tint = Color.White.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable(enabled = enabled) {
+                            onSelectIndex((selectedIndex - 1).coerceAtLeast(0))
+                        }
+                )
+                items.forEachIndexed { idx, label ->
+                    val sel = idx == selectedIndex
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(6.dp))
+                            .background(if (sel) Color(0xFF2B3140) else Color.Transparent)
+                            .testTag("${tagPrefix}_$idx")
+                            .clickable(enabled = enabled) { onSelectIndex(idx) }
+                            .padding(vertical = 4.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            label,
+                            style = if (sel) MaterialTheme.typography.labelLarge else MaterialTheme.typography.labelSmall,
+                            fontWeight = if (sel) FontWeight.Bold else FontWeight.Normal,
+                            color = if (sel) Color.White else Color.White.copy(alpha = 0.55f)
+                        )
+                    }
+                }
+                Icon(
+                    Icons.Default.KeyboardArrowDown,
+                    contentDescription = "Next",
+                    tint = Color.White.copy(alpha = 0.7f),
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clickable(enabled = enabled) {
+                            onSelectIndex((selectedIndex + 1).coerceAtMost(items.lastIndex))
+                        }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ExportRadioOptionRow(
+    selected: Boolean,
+    icon: androidx.compose.ui.graphics.vector.ImageVector,
+    title: String,
+    subtitle: String?,
+    trailingArrow: Boolean,
+    onClick: () -> Unit
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(22.dp)
+                .clip(CircleShape)
+                .background(if (selected) Color(0xFFE78E6B) else Color.Transparent)
+                .border(2.dp, Color(0xFF202530), CircleShape),
+            contentAlignment = Alignment.Center
+        ) {
+            if (selected) {
+                Box(modifier = Modifier.size(8.dp).clip(CircleShape).background(Color(0xFF202530)))
+            }
+        }
+        Spacer(modifier = Modifier.width(12.dp))
+        Icon(icon, contentDescription = null, tint = Color(0xFF141923), modifier = Modifier.size(20.dp))
+        Spacer(modifier = Modifier.width(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.bodyLarge, color = Color(0xFF141923), fontWeight = FontWeight.Medium)
+            if (subtitle != null) {
+                Text(subtitle, style = MaterialTheme.typography.labelSmall, color = Color(0xFF7B8395))
+            }
+        }
+        if (trailingArrow) {
+            Icon(Icons.AutoMirrored.Filled.KeyboardArrowRight, contentDescription = null, tint = Color(0xFF6B7280))
         }
     }
 }

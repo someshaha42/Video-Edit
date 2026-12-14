@@ -121,6 +121,15 @@ class StudioEditorViewModel(application: Application) : AndroidViewModel(applica
     private val _eraserRestore = MutableStateFlow(false)
     val eraserRestore: StateFlow<Boolean> = _eraserRestore.asStateFlow()
 
+    // Eyedropper GPU pixel pick state
+    private val _eyedropperActive = MutableStateFlow(false)
+    val eyedropperActive: StateFlow<Boolean> = _eyedropperActive.asStateFlow()
+    private var eyedropperCallback: ((Int) -> Unit)? = null
+
+    // Mosaic brush vs eraser mode state
+    private val _mosaicEraserActive = MutableStateFlow(false)
+    val mosaicEraserActive: StateFlow<Boolean> = _mosaicEraserActive.asStateFlow()
+
     private val undoStack = ArrayDeque<StudioProject>()
     private val redoStack = ArrayDeque<StudioProject>()
 
@@ -217,11 +226,19 @@ class StudioEditorViewModel(application: Application) : AndroidViewModel(applica
         } else if (tool == EditorToolId.DRAWING && selectedLayer()?.type != LayerType.DRAWING) {
             addDrawingLayer()
         }
+        _eyedropperActive.value = false
+        eyedropperCallback = null
         _activeTool.value = tool
+        glRenderer.activeTool = tool
+        glSurfaceView?.requestRender()
     }
 
     fun closeTool() {
+        _eyedropperActive.value = false
+        eyedropperCallback = null
         _activeTool.value = EditorToolId.NONE
+        glRenderer.activeTool = EditorToolId.NONE
+        glSurfaceView?.requestRender()
     }
 
     fun undo() {
@@ -513,10 +530,52 @@ class StudioEditorViewModel(application: Application) : AndroidViewModel(applica
         }
     }
 
+    fun toggleGroupSelectAll() {
+        val allIds = _project.value.layers.map { it.id }.toSet()
+        _groupSelectedIds.value = if (_groupSelectedIds.value.size == allIds.size) {
+            emptySet()
+        } else {
+            allIds
+        }
+        if (_groupSelectedIds.value.isEmpty()) {
+            _groupModeActive.value = false
+        }
+    }
+
     fun deleteGroupSelected() {
         val ids = _groupSelectedIds.value
         mutateProject { p -> p.copy(layers = p.layers.filterNot { it.id in ids }) }
         exitGroupMode()
+    }
+
+    fun startEyedropperPick(onPicked: (Int) -> Unit) {
+        eyedropperCallback = onPicked
+        _eyedropperActive.value = true
+        _statusBanner.value = "Tap preview canvas to pick color"
+    }
+
+    fun cancelEyedropperPick() {
+        _eyedropperActive.value = false
+        eyedropperCallback = null
+    }
+
+    fun sampleCanvasPixelAt(normX: Float, normY: Float, onResult: ((Int) -> Unit)? = null) {
+        val targetCb = onResult ?: eyedropperCallback
+        glRenderer.requestPixelSample(normX.coerceIn(0f, 1f), normY.coerceIn(0f, 1f)) { argb ->
+            glSurfaceView?.post {
+                targetCb?.invoke(argb)
+                if (onResult == null) {
+                    _eyedropperActive.value = false
+                    eyedropperCallback = null
+                    _statusBanner.value = null
+                }
+            }
+        }
+        glSurfaceView?.requestRender()
+    }
+
+    fun setMosaicEraserActive(eraser: Boolean) {
+        _mosaicEraserActive.value = eraser
     }
 
     // Drawing brush controls

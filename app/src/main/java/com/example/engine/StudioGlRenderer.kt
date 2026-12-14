@@ -11,7 +11,11 @@ import android.opengl.GLSurfaceView
 import android.opengl.GLUtils
 import android.opengl.Matrix
 import com.example.model.BlendModeType
+import com.example.model.BrushStyle
 import com.example.model.CanvasBackgroundType
+import com.example.model.ColorFillMode
+import com.example.model.ColorSpec
+import com.example.model.EditorToolId
 import com.example.model.LayerKeyframe
 import com.example.model.LayerType
 import com.example.model.PreviewScale
@@ -22,6 +26,8 @@ import java.nio.ByteOrder
 import javax.microedition.khronos.egl.EGLConfig
 import javax.microedition.khronos.opengles.GL10
 import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
 
 /**
  * Core Native OpenGL ES 3.2 Renderer.
@@ -50,6 +56,19 @@ class StudioGlRenderer(
     @Volatile
     var canvasZoom: Float = 1f
 
+    @Volatile
+    var activeTool: EditorToolId = EditorToolId.NONE
+
+    private data class PixelSampleRequest(
+        val normX: Float,
+        val normY: Float,
+        val callback: (Int) -> Unit
+    )
+
+    @Volatile
+    private var pendingSampleRequest: PixelSampleRequest? = null
+    private val samplePixelBuf: ByteBuffer = ByteBuffer.allocateDirect(4).order(ByteOrder.nativeOrder())
+
     private var viewportWidth = 1080
     private var viewportHeight = 1920
 
@@ -57,6 +76,7 @@ class StudioGlRenderer(
     private var program2d = 0
     private var programOes = 0
     private var bgProgram = 0
+    private var cardProgram = 0
 
     // Subdivision grid mesh (12x12) for corner-pin & 3D perspective warping
     private val gridDivs = 12
@@ -65,7 +85,7 @@ class StudioGlRenderer(
     private val gridVbo = IntArray(1)
     private val gridEbo = IntArray(1)
 
-    // Fullscreen background quad
+    // Fullscreen / card quad
     private val bgVao = IntArray(1)
     private val bgVbo = IntArray(1)
 
@@ -75,10 +95,18 @@ class StudioGlRenderer(
     private var fboWidth = 0
     private var fboHeight = 0
 
-    // Fallback 1x1 white & opaque eraser textures
+    // Dedicated scratch FBO for Drawing layer (so BrushStyle.ERASER subtracts only strokes, never backdrop)
+    private val drawFbo = IntArray(1)
+    private val drawFboTex = IntArray(1)
+    private var drawFboWidth = 0
+    private var drawFboHeight = 0
+
+    // Fallback 1x1 white & cached mask textures
     private val whiteTex = IntArray(1)
     private val eraserTextures = HashMap<String, Int>()
     private val eraserFingerprints = HashMap<String, Int>()
+    private val mosaicBrushTextures = HashMap<String, Int>()
+    private val mosaicBrushFingerprints = HashMap<String, Int>()
 
     // Sub-engines
     val splineEngine = SplineDrawingEngine()
@@ -91,6 +119,7 @@ class StudioGlRenderer(
     private val modelMatrix = FloatArray(16)
     private val vpMatrix = FloatArray(16)
     private val mvpMatrix = FloatArray(16)
+    private val identityMatrix = FloatArray(16).apply { Matrix.setIdentityM(this, 0) }
     private val hslUniformArray = FloatArray(24) // 8 * vec3
 
     // Uniform locations cache for 2D & OES programs
@@ -110,10 +139,13 @@ class StudioGlRenderer(
         val uOverlayTex = GLES32.glGetUniformLocation(program, "uOverlayTex")
         val uEraserMaskTex = GLES32.glGetUniformLocation(program, "uEraserMaskTex")
         val uBackdropTex = GLES32.glGetUniformLocation(program, "uBackdropTex")
+        val uMosaicBrushMaskTex = GLES32.glGetUniformLocation(program, "uMosaicBrushMaskTex")
         val uResolution = GLES32.glGetUniformLocation(program, "uResolution")
 
         val uGsEnabled = GLES32.glGetUniformLocation(program, "uGsEnabled")
         val uGsKeyColor = GLES32.glGetUniformLocation(program, "uGsKeyColor")
+        val uGsHasSecondary = GLES32.glGetUniformLocation(program, "uGsHasSecondary")
+        val uGsSecondaryColor = GLES32.glGetUniformLocation(program, "uGsSecondaryColor")
         val uGsTolerance = GLES32.glGetUniformLocation(program, "uGsTolerance")
         val uGsFeather = GLES32.glGetUniformLocation(program, "uGsFeather")
         val uGsChoke = GLES32.glGetUniformLocation(program, "uGsChoke")
@@ -143,6 +175,7 @@ class StudioGlRenderer(
         val uMosaicRotRad = GLES32.glGetUniformLocation(program, "uMosaicRotRad")
         val uMosaicIntensity = GLES32.glGetUniformLocation(program, "uMosaicIntensity")
         val uMosaicOpacity = GLES32.glGetUniformLocation(program, "uMosaicOpacity")
+        val uMosaicBrushMode = GLES32.glGetUniformLocation(program, "uMosaicBrushMode")
 
         val uTexOverlayEnabled = GLES32.glGetUniformLocation(program, "uTexOverlayEnabled")
         val uTexOverlayTransform = GLES32.glGetUniformLocation(program, "uTexOverlayTransform")
@@ -151,10 +184,24 @@ class StudioGlRenderer(
         val uEraserEnabled = GLES32.glGetUniformLocation(program, "uEraserEnabled")
         val uBlendMode = GLES32.glGetUniformLocation(program, "uBlendMode")
         val uBlendInvert = GLES32.glGetUniformLocation(program, "uBlendInvert")
+
+        val uEffOutlineEnabled = GLES32.glGetUniformLocation(program, "uEffOutlineEnabled")
+        val uEffOutlineColor = GLES32.glGetUniformLocation(program, "uEffOutlineColor")
+        val uEffOutlineWidth = GLES32.glGetUniformLocation(program, "uEffOutlineWidth")
+        val uEffGlowEnabled = GLES32.glGetUniformLocation(program, "uEffGlowEnabled")
+        val uEffGlowColor = GLES32.glGetUniformLocation(program, "uEffGlowColor")
+        val uEffGlowSpread = GLES32.glGetUniformLocation(program, "uEffGlowSpread")
+        val uEffObliqueEnabled = GLES32.glGetUniformLocation(program, "uEffObliqueEnabled")
+        val uEffObliqueColor = GLES32.glGetUniformLocation(program, "uEffObliqueColor")
+        val uEffObliqueOffset = GLES32.glGetUniformLocation(program, "uEffObliqueOffset")
     }
 
     private var uniforms2d: LayerUniforms? = null
     private var uniformsOes: LayerUniforms? = null
+
+    fun requestPixelSample(normX: Float, normY: Float, onResult: (Int) -> Unit) {
+        pendingSampleRequest = PixelSampleRequest(normX.coerceIn(0f, 1f), normY.coerceIn(0f, 1f), onResult)
+    }
 
     override fun onSurfaceCreated(gl: GL10?, config: EGLConfig?) {
         initGlResources()
@@ -169,6 +216,7 @@ class StudioGlRenderer(
         program2d = GlShaderUtils.createProgram(GlShaderSources.LAYER_VERTEX_SHADER, GlShaderSources.LAYER_FRAGMENT_2D)
         programOes = GlShaderUtils.createProgram(GlShaderSources.LAYER_VERTEX_SHADER, GlShaderSources.LAYER_FRAGMENT_OES)
         bgProgram = GlShaderUtils.createProgram(GlShaderSources.BACKGROUND_VERTEX_SHADER, GlShaderSources.BACKGROUND_FRAGMENT_SHADER)
+        cardProgram = GlShaderUtils.createProgram(GlShaderSources.ROUNDED_CARD_VERTEX_SHADER, GlShaderSources.ROUNDED_CARD_FRAGMENT_SHADER)
 
         uniforms2d = LayerUniforms(program2d)
         uniformsOes = LayerUniforms(programOes)
@@ -186,10 +234,24 @@ class StudioGlRenderer(
         viewportHeight = height.coerceAtLeast(1)
         GLES32.glViewport(0, 0, viewportWidth, viewportHeight)
         ensureOffscreenFbo(viewportWidth, viewportHeight)
+        ensureDrawFbo(viewportWidth, viewportHeight)
     }
 
     override fun onDrawFrame(gl: GL10?) {
         renderScene(viewportWidth, viewportHeight, targetFbo = 0)
+        pendingSampleRequest?.let { req ->
+            pendingSampleRequest = null
+            val px = (req.normX * (viewportWidth - 1)).toInt().coerceIn(0, viewportWidth - 1)
+            val py = ((1f - req.normY) * (viewportHeight - 1)).toInt().coerceIn(0, viewportHeight - 1)
+            samplePixelBuf.clear()
+            GLES32.glReadPixels(px, py, 1, 1, GLES32.GL_RGBA, GLES32.GL_UNSIGNED_BYTE, samplePixelBuf)
+            samplePixelBuf.rewind()
+            val r = samplePixelBuf.get().toInt() and 0xFF
+            val g = samplePixelBuf.get().toInt() and 0xFF
+            val b = samplePixelBuf.get().toInt() and 0xFF
+            val a = samplePixelBuf.get().toInt() and 0xFF
+            req.callback(Color.argb(a, r, g, b))
+        }
         onFrameRendered()
     }
 
@@ -199,9 +261,13 @@ class StudioGlRenderer(
         if (targetFbo == 0 && (fboWidth != scaleW || fboHeight != scaleH)) {
             ensureOffscreenFbo(scaleW, scaleH)
         }
+        if (drawFboWidth != targetWidth || drawFboHeight != targetHeight) {
+            ensureDrawFbo(targetWidth, targetHeight)
+        }
 
         GLES32.glBindFramebuffer(GLES32.GL_FRAMEBUFFER, targetFbo)
         GLES32.glViewport(0, 0, targetWidth, targetHeight)
+        GLES32.glClearColor(0.05f, 0.06f, 0.09f, 1f)
         GLES32.glClear(GLES32.GL_COLOR_BUFFER_BIT or GLES32.GL_DEPTH_BUFFER_BIT)
 
         val proj = project ?: return
@@ -213,9 +279,9 @@ class StudioGlRenderer(
         Matrix.setLookAtM(viewMatrix, 0, 0f, 0f, camDist, 0f, 0f, 0f, 0f, 1f, 0f)
         Matrix.multiplyMM(vpMatrix, 0, projectionMatrix, 0, viewMatrix, 0)
 
-        // Draw canvas background quad
+        // Draw canvas background quad (force checkerboard when Eraser tool is inspecting alpha)
         val canvasAspect = proj.aspectRatio.ratio ?: viewAspect
-        drawBackground(proj, canvasAspect)
+        drawBackground(proj, canvasAspect, forceCheckerboard = activeTool == EditorToolId.ERASER)
 
         // Render active visible layers sorted bottom-to-top
         val timeMs = currentTimeMs
@@ -234,8 +300,23 @@ class StudioGlRenderer(
 
             computeLayerMvp(layer, timeMs, canvasAspect)
 
+            // Solid backdrop behind layer for BlendMode "Background" toggle
+            if (layer.blend.solidBackgroundEnabled) {
+                val bgSpec = ColorSpec(
+                    mode = ColorFillMode.SOLID,
+                    primaryColorArgb = layer.blend.solidBackgroundColorArgb,
+                    opacity = layer.blend.opacity * layer.adjust.opacity
+                )
+                drawRoundedCard(canvasAspect, 1f, 0f, bgSpec, mvpMatrix)
+            }
+
             when (layer.type) {
                 LayerType.VIDEO -> {
+                    if (layer.effects.backgroundEnabled) {
+                        val pad = (layer.effects.backgroundSize / 200f).coerceIn(0.02f, 0.35f)
+                        val r = if (layer.effects.backgroundType == 1) (layer.effects.backgroundCornerRadius / 120f) else 0.02f
+                        drawRoundedCard(canvasAspect + pad, 1f + pad, r, layer.effects.backgroundColor, mvpMatrix)
+                    }
                     val oesTex = externalTextureLookup(layer.id)
                     if (oesTex != 0) {
                         drawSubdivisionLayer(
@@ -253,6 +334,11 @@ class StudioGlRenderer(
                     val uri = layer.mediaUri
                     if (uri != null) {
                         val photoAspect = tiledPhotoEngine.getAspectRatio(uri)
+                        if (layer.effects.backgroundEnabled) {
+                            val pad = (layer.effects.backgroundSize / 200f).coerceIn(0.02f, 0.35f)
+                            val r = if (layer.effects.backgroundType == 1) (layer.effects.backgroundCornerRadius / 120f) else 0.02f
+                            drawRoundedCard(photoAspect + pad, 1f + pad, r, layer.effects.backgroundColor, mvpMatrix)
+                        }
                         val tiles = tiledPhotoEngine.getVisibleTiles(uri, canvasZoom * layer.transform.scaleX)
                         for (tile in tiles) {
                             drawSubdivisionLayer(
@@ -272,11 +358,36 @@ class StudioGlRenderer(
                 LayerType.TEXT -> {
                     val textCfg = layer.textConfig
                     if (textCfg != null) {
-                        textEngine.drawTextLayer(textCfg, layer.effects, mvpMatrix, layer.adjust.opacity)
+                        if (layer.effects.backgroundEnabled) {
+                            val (hw, hh) = textEngine.measureTextBoxHalfSize(textCfg)
+                            val pad = (layer.effects.backgroundSize / 160f).coerceIn(0.04f, 0.45f)
+                            val cardW = hw + pad * if (layer.effects.backgroundType == 2) 1.8f else 1.0f
+                            val cardH = hh + pad * 0.7f
+                            val radius = if (layer.effects.backgroundType == 1) {
+                                (layer.effects.backgroundCornerRadius / 120f).coerceIn(0f, minOf(cardW, cardH))
+                            } else 0.02f
+                            drawRoundedCard(cardW, cardH, radius, layer.effects.backgroundColor, mvpMatrix)
+                        }
+                        textEngine.drawTextLayer(textCfg, layer.effects, mvpMatrix, layer.adjust.opacity * layer.blend.opacity)
                     }
                 }
                 LayerType.DRAWING -> {
-                    splineEngine.drawStrokes(layer.drawingStrokes, mvpMatrix, canvasZoom)
+                    if (layer.drawingStrokes.isNotEmpty()) {
+                        if (drawFbo[0] != 0) {
+                            // Isolate drawing + eraser strokes inside transparent scratch FBO, then composite over targetFbo
+                            GLES32.glBindFramebuffer(GLES32.GL_FRAMEBUFFER, drawFbo[0])
+                            GLES32.glViewport(0, 0, drawFboWidth, drawFboHeight)
+                            GLES32.glClearColor(0f, 0f, 0f, 0f)
+                            GLES32.glClear(GLES32.GL_COLOR_BUFFER_BIT)
+                            splineEngine.drawStrokes(layer.drawingStrokes, mvpMatrix, canvasZoom)
+
+                            GLES32.glBindFramebuffer(GLES32.GL_FRAMEBUFFER, targetFbo)
+                            GLES32.glViewport(0, 0, targetWidth, targetHeight)
+                            drawTextureQuadFullscreen(drawFboTex[0], layer.adjust.opacity * layer.blend.opacity)
+                        } else {
+                            splineEngine.drawStrokes(layer.drawingStrokes, mvpMatrix, canvasZoom)
+                        }
+                    }
                 }
                 LayerType.AUDIO -> Unit
             }
@@ -414,6 +525,14 @@ class StudioGlRenderer(
         GLES32.glBindTexture(GLES32.GL_TEXTURE_2D, if (fboTex[0] != 0) fboTex[0] else whiteTex[0])
         GLES32.glUniform1i(u.uBackdropTex, 3)
 
+        // Bind Mosaic Brush mask texture
+        val hasMosaicBrush = layer.mosaic.enabled && layer.mosaic.isBrushMode && layer.mosaic.brushStrokes.isNotEmpty()
+        val mosaicBrushTex = if (hasMosaicBrush) getOrBuildMosaicBrushMaskTexture(layer) else whiteTex[0]
+        GLES32.glActiveTexture(GLES32.GL_TEXTURE4)
+        GLES32.glBindTexture(GLES32.GL_TEXTURE_2D, mosaicBrushTex)
+        GLES32.glUniform1i(u.uMosaicBrushMaskTex, 4)
+        GLES32.glUniform1i(u.uMosaicBrushMode, if (layer.mosaic.isBrushMode) 1 else 0)
+
         // Green screen uniforms
         val gs = layer.greenScreen
         GLES32.glUniform1i(u.uGsEnabled, if (gs.enabled) 1 else 0)
@@ -423,6 +542,16 @@ class StudioGlRenderer(
             Color.green(gs.keyColorArgb) / 255f,
             Color.blue(gs.keyColorArgb) / 255f
         )
+        val sec = gs.secondaryKeyColorArgb
+        GLES32.glUniform1i(u.uGsHasSecondary, if (sec != null) 1 else 0)
+        if (sec != null) {
+            GLES32.glUniform3f(
+                u.uGsSecondaryColor,
+                Color.red(sec) / 255f,
+                Color.green(sec) / 255f,
+                Color.blue(sec) / 255f
+            )
+        }
         GLES32.glUniform1f(u.uGsTolerance, gs.tolerance)
         GLES32.glUniform1f(u.uGsFeather, gs.edgeFeather)
         GLES32.glUniform1f(u.uGsChoke, gs.edgeChoke)
@@ -469,12 +598,89 @@ class StudioGlRenderer(
         GLES32.glUniform1i(u.uBlendMode, layer.blend.mode.glIndex)
         GLES32.glUniform1i(u.uBlendInvert, if (layer.blend.invertMask) 1 else 0)
 
+        // Layer edge effects (Outline, Glow, Oblique)
+        val ef = layer.effects
+        GLES32.glUniform1i(u.uEffOutlineEnabled, if (ef.outlineEnabled) 1 else 0)
+        val olc = ef.outlineColor.primaryColorArgb
+        GLES32.glUniform4f(
+            u.uEffOutlineColor,
+            Color.red(olc) / 255f, Color.green(olc) / 255f, Color.blue(olc) / 255f, ef.outlineColor.opacity
+        )
+        GLES32.glUniform1f(u.uEffOutlineWidth, ef.outlineWeight)
+
+        GLES32.glUniform1i(u.uEffGlowEnabled, if (ef.glowEnabled) 1 else 0)
+        val glc = ef.glowColor.primaryColorArgb
+        GLES32.glUniform4f(
+            u.uEffGlowColor,
+            Color.red(glc) / 255f, Color.green(glc) / 255f, Color.blue(glc) / 255f, ef.glowColor.opacity
+        )
+        GLES32.glUniform1f(u.uEffGlowSpread, ef.glowSpread)
+
+        GLES32.glUniform1i(u.uEffObliqueEnabled, if (ef.obliqueEnabled) 1 else 0)
+        val obc = ef.obliqueColor.primaryColorArgb
+        GLES32.glUniform4f(
+            u.uEffObliqueColor,
+            Color.red(obc) / 255f, Color.green(obc) / 255f, Color.blue(obc) / 255f, ef.obliqueColor.opacity
+        )
+        val obRad = Math.toRadians(ef.obliqueAngleDeg.toDouble())
+        val obMag = (ef.obliqueDepth * 0.0045f).coerceIn(0f, 0.12f)
+        GLES32.glUniform2f(u.uEffObliqueOffset, (cos(obRad) * obMag).toFloat(), (sin(obRad) * obMag).toFloat())
+
         GLES32.glBindVertexArray(gridVao[0])
         GLES32.glDrawElements(GLES32.GL_TRIANGLES, gridIndexCount, GLES32.GL_UNSIGNED_SHORT, 0)
         GLES32.glBindVertexArray(0)
     }
 
-    private fun drawBackground(project: StudioProject, canvasAspect: Float) {
+    private fun drawRoundedCard(
+        halfW: Float,
+        halfH: Float,
+        cornerRadius: Float,
+        colorSpec: ColorSpec,
+        mvp: FloatArray
+    ) {
+        if (cardProgram == 0) return
+        GLES32.glUseProgram(cardProgram)
+        GLES32.glUniformMatrix4fv(GLES32.glGetUniformLocation(cardProgram, "uMVPMatrix"), 1, false, mvp, 0)
+        GLES32.glUniform2f(GLES32.glGetUniformLocation(cardProgram, "uHalfSize"), halfW, halfH)
+        GLES32.glUniform1f(GLES32.glGetUniformLocation(cardProgram, "uCornerRadius"), cornerRadius)
+        val c1 = colorSpec.primaryColorArgb
+        val c2 = colorSpec.secondaryColorArgb
+        GLES32.glUniform4f(
+            GLES32.glGetUniformLocation(cardProgram, "uColorA"),
+            Color.red(c1) / 255f, Color.green(c1) / 255f, Color.blue(c1) / 255f, colorSpec.opacity
+        )
+        GLES32.glUniform4f(
+            GLES32.glGetUniformLocation(cardProgram, "uColorB"),
+            Color.red(c2) / 255f, Color.green(c2) / 255f, Color.blue(c2) / 255f, colorSpec.opacity
+        )
+        GLES32.glUniform1i(
+            GLES32.glGetUniformLocation(cardProgram, "uIsGradient"),
+            if (colorSpec.mode == ColorFillMode.GRADIENT) 1 else 0
+        )
+        GLES32.glBindVertexArray(bgVao[0])
+        GLES32.glDrawArrays(GLES32.GL_TRIANGLE_STRIP, 0, 4)
+        GLES32.glBindVertexArray(0)
+    }
+
+    private fun drawTextureQuadFullscreen(texId: Int, opacity: Float) {
+        if (bgProgram == 0) return
+        GLES32.glUseProgram(bgProgram)
+        GLES32.glUniformMatrix4fv(GLES32.glGetUniformLocation(bgProgram, "uMVPMatrix"), 1, false, identityMatrix, 0)
+        GLES32.glUniform1i(GLES32.glGetUniformLocation(bgProgram, "uBgType"), 5) // sample texture directly
+        GLES32.glUniform1f(GLES32.glGetUniformLocation(bgProgram, "uBlurLevel"), 0f)
+        GLES32.glActiveTexture(GLES32.GL_TEXTURE0)
+        GLES32.glBindTexture(GLES32.GL_TEXTURE_2D, texId)
+        GLES32.glUniform1i(GLES32.glGetUniformLocation(bgProgram, "uBgImageTex"), 0)
+        // Image shader reads vUv.y inverted (1.0 - vUv.y), flip identity Y scale so FBO renders upright
+        Matrix.setIdentityM(modelMatrix, 0)
+        Matrix.scaleM(modelMatrix, 0, 1f, -1f, 1f)
+        GLES32.glUniformMatrix4fv(GLES32.glGetUniformLocation(bgProgram, "uMVPMatrix"), 1, false, modelMatrix, 0)
+        GLES32.glBindVertexArray(bgVao[0])
+        GLES32.glDrawArrays(GLES32.GL_TRIANGLE_STRIP, 0, 4)
+        GLES32.glBindVertexArray(0)
+    }
+
+    private fun drawBackground(project: StudioProject, canvasAspect: Float, forceCheckerboard: Boolean) {
         if (bgProgram == 0) return
         GLES32.glUseProgram(bgProgram)
         Matrix.setIdentityM(modelMatrix, 0)
@@ -483,7 +689,8 @@ class StudioGlRenderer(
 
         GLES32.glUniformMatrix4fv(GLES32.glGetUniformLocation(bgProgram, "uMVPMatrix"), 1, false, mvpMatrix, 0)
         val bg = project.background
-        GLES32.glUniform1i(GLES32.glGetUniformLocation(bgProgram, "uBgType"), bg.type.ordinal)
+        val bgType = if (forceCheckerboard) CanvasBackgroundType.NONE else bg.type
+        GLES32.glUniform1i(GLES32.glGetUniformLocation(bgProgram, "uBgType"), bgType.ordinal)
         val c1 = bg.primaryColorArgb
         val c2 = bg.secondaryColorArgb
         GLES32.glUniform4f(
@@ -498,7 +705,7 @@ class StudioGlRenderer(
         GLES32.glUniform1i(GLES32.glGetUniformLocation(bgProgram, "uTextureIndex"), bg.textureIndex)
         GLES32.glUniform1f(GLES32.glGetUniformLocation(bgProgram, "uBlurLevel"), bg.blurLevel)
 
-        val bgTex = if (bg.type == CanvasBackgroundType.IMAGE && bg.imageUri != null) {
+        val bgTex = if (bgType == CanvasBackgroundType.IMAGE && bg.imageUri != null) {
             tiledPhotoEngine.loadSimpleTexture(bg.imageUri)
         } else whiteTex[0]
         GLES32.glActiveTexture(GLES32.GL_TEXTURE0)
@@ -532,10 +739,15 @@ class StudioGlRenderer(
             paint.xfermode = if (isDrawingWhite) null else android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR)
             paint.strokeWidth = (st.size / 100f) * size * 0.22f
             paint.alpha = (st.opacity * 255f).toInt()
-            for (i in 0 until st.points.lastIndex) {
-                val p1 = st.points[i]
-                val p2 = st.points[i + 1]
-                canvas.drawLine(p1.first * size, p1.second * size, p2.first * size, p2.second * size, paint)
+            if (st.points.size == 1) {
+                val p = st.points[0]
+                canvas.drawPoint(p.first * size, p.second * size, paint)
+            } else {
+                for (i in 0 until st.points.lastIndex) {
+                    val p1 = st.points[i]
+                    val p2 = st.points[i + 1]
+                    canvas.drawLine(p1.first * size, p1.second * size, p2.first * size, p2.second * size, paint)
+                }
             }
         }
         val texId = eraserTextures[layer.id] ?: IntArray(1).also {
@@ -548,6 +760,47 @@ class StudioGlRenderer(
         GLUtils.texImage2D(GLES32.GL_TEXTURE_2D, 0, bmp, 0)
         bmp.recycle()
         eraserFingerprints[layer.id] = fp
+        return texId
+    }
+
+    private fun getOrBuildMosaicBrushMaskTexture(layer: StudioLayer): Int {
+        val fp = layer.mosaic.brushStrokes.hashCode()
+        if (mosaicBrushFingerprints[layer.id] == fp) {
+            mosaicBrushTextures[layer.id]?.let { return it }
+        }
+        val size = 256
+        val bmp = Bitmap.createBitmap(size, size, Bitmap.Config.ALPHA_8)
+        val canvas = Canvas(bmp)
+        canvas.drawColor(Color.TRANSPARENT)
+
+        val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+            style = Paint.Style.STROKE
+            strokeCap = Paint.Cap.ROUND
+            strokeJoin = Paint.Join.ROUND
+        }
+        for (st in layer.mosaic.brushStrokes) {
+            if (st.points.isEmpty()) continue
+            val isEraser = st.style == BrushStyle.ERASER
+            paint.color = if (isEraser) Color.TRANSPARENT else Color.WHITE
+            paint.xfermode = if (isEraser) android.graphics.PorterDuffXfermode(android.graphics.PorterDuff.Mode.CLEAR) else null
+            paint.strokeWidth = (st.thickness / 30f).coerceIn(0.05f, 0.3f) * size
+            paint.alpha = (st.opacity * 255f).toInt().coerceIn(20, 255)
+            for (i in 0 until st.points.lastIndex) {
+                val p1 = st.points[i]
+                val p2 = st.points[i + 1]
+                canvas.drawLine(p1.x * size, p1.y * size, p2.x * size, p2.y * size, paint)
+            }
+        }
+        val texId = mosaicBrushTextures[layer.id] ?: IntArray(1).also {
+            GLES32.glGenTextures(1, it, 0)
+            mosaicBrushTextures[layer.id] = it[0]
+        }[0]
+        GLES32.glBindTexture(GLES32.GL_TEXTURE_2D, texId)
+        GLES32.glTexParameteri(GLES32.GL_TEXTURE_2D, GLES32.GL_TEXTURE_MIN_FILTER, GLES32.GL_LINEAR)
+        GLES32.glTexParameteri(GLES32.GL_TEXTURE_2D, GLES32.GL_TEXTURE_MAG_FILTER, GLES32.GL_LINEAR)
+        GLUtils.texImage2D(GLES32.GL_TEXTURE_2D, 0, bmp, 0)
+        bmp.recycle()
+        mosaicBrushFingerprints[layer.id] = fp
         return texId
     }
 
@@ -635,6 +888,25 @@ class StudioGlRenderer(
         GLES32.glBindFramebuffer(GLES32.GL_FRAMEBUFFER, 0)
     }
 
+    private fun ensureDrawFbo(w: Int, h: Int) {
+        if (drawFbo[0] != 0) {
+            GLES32.glDeleteFramebuffers(1, drawFbo, 0)
+            GLES32.glDeleteTextures(1, drawFboTex, 0)
+        }
+        drawFboWidth = w.coerceAtLeast(64)
+        drawFboHeight = h.coerceAtLeast(64)
+        GLES32.glGenTextures(1, drawFboTex, 0)
+        GLES32.glBindTexture(GLES32.GL_TEXTURE_2D, drawFboTex[0])
+        GLES32.glTexImage2D(GLES32.GL_TEXTURE_2D, 0, GLES32.GL_RGBA, drawFboWidth, drawFboHeight, 0, GLES32.GL_RGBA, GLES32.GL_UNSIGNED_BYTE, null)
+        GLES32.glTexParameteri(GLES32.GL_TEXTURE_2D, GLES32.GL_TEXTURE_MIN_FILTER, GLES32.GL_LINEAR)
+        GLES32.glTexParameteri(GLES32.GL_TEXTURE_2D, GLES32.GL_TEXTURE_MAG_FILTER, GLES32.GL_LINEAR)
+
+        GLES32.glGenFramebuffers(1, drawFbo, 0)
+        GLES32.glBindFramebuffer(GLES32.GL_FRAMEBUFFER, drawFbo[0])
+        GLES32.glFramebufferTexture2D(GLES32.GL_FRAMEBUFFER, GLES32.GL_COLOR_ATTACHMENT0, GLES32.GL_TEXTURE_2D, drawFboTex[0], 0)
+        GLES32.glBindFramebuffer(GLES32.GL_FRAMEBUFFER, 0)
+    }
+
     fun release() {
         splineEngine.release()
         textEngine.release()
@@ -642,6 +914,7 @@ class StudioGlRenderer(
         if (program2d != 0) GLES32.glDeleteProgram(program2d)
         if (programOes != 0) GLES32.glDeleteProgram(programOes)
         if (bgProgram != 0) GLES32.glDeleteProgram(bgProgram)
+        if (cardProgram != 0) GLES32.glDeleteProgram(cardProgram)
         GLES32.glDeleteVertexArrays(1, gridVao, 0)
         GLES32.glDeleteBuffers(1, gridVbo, 0)
         GLES32.glDeleteBuffers(1, gridEbo, 0)
@@ -650,9 +923,15 @@ class StudioGlRenderer(
         GLES32.glDeleteTextures(1, whiteTex, 0)
         eraserTextures.values.forEach { GLES32.glDeleteTextures(1, intArrayOf(it), 0) }
         eraserTextures.clear()
+        mosaicBrushTextures.values.forEach { GLES32.glDeleteTextures(1, intArrayOf(it), 0) }
+        mosaicBrushTextures.clear()
         if (fbo[0] != 0) {
             GLES32.glDeleteFramebuffers(1, fbo, 0)
             GLES32.glDeleteTextures(1, fboTex, 0)
+        }
+        if (drawFbo[0] != 0) {
+            GLES32.glDeleteFramebuffers(1, drawFbo, 0)
+            GLES32.glDeleteTextures(1, drawFboTex, 0)
         }
     }
 }

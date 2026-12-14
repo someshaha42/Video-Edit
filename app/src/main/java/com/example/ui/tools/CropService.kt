@@ -23,7 +23,9 @@ import androidx.compose.material.icons.filled.AspectRatio
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.FitScreen
 import androidx.compose.material.icons.filled.Flip
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.SwapVert
 import androidx.compose.material.icons.filled.Tune
@@ -34,12 +36,15 @@ import androidx.compose.material3.Slider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -51,36 +56,47 @@ import com.example.model.AspectRatioOption
 import com.example.model.CropParams
 import com.example.model.LayerTransform
 import com.example.ui.theme.EmeraldAccent
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.roundToInt
 
 /**
  * CropService.kt (Page 4)
  * Interactive crop frame with 4 corner & 4 edge green handles, Rule-of-Thirds grid,
- * Flip, Mirror, Aspect Ratio presets, Fine-tune angle, and Direct Save to Gallery.
+ * Zero-Margin Tight Crop Fit, Flip, Mirror, Aspect Ratio presets, Fine-tune angle, and Direct Save.
  */
 @Composable
 fun CropCanvasOverlay(
     crop: CropParams,
     onChange: (CropParams) -> Unit
 ) {
-    var activeHandle by remember { mutableStateOf(0) } // 1=TL, 2=TR, 3=BL, 4=BR, 5=Move
+    // 1=TL, 2=TR, 3=BL, 4=BR, 5=Move, 6=Top, 7=Bottom, 8=Left, 9=Right
+    var activeHandle by remember { mutableIntStateOf(0) }
+    val currentCrop by rememberUpdatedState(crop)
+    val onCropUpdate by rememberUpdatedState(onChange)
 
     Canvas(
         modifier = Modifier
             .fillMaxSize()
-            .pointerInput(crop) {
+            .pointerInput(Unit) {
                 detectDragGestures(
                     onDragStart = { p ->
-                        val l = crop.left * size.width
-                        val t = crop.top * size.height
-                        val r = crop.right * size.width
-                        val b = crop.bottom * size.height
+                        val c = currentCrop
+                        val l = c.left * size.width
+                        val t = c.top * size.height
+                        val r = c.right * size.width
+                        val b = c.bottom * size.height
+                        val midX = (l + r) * 0.5f
+                        val midY = (t + b) * 0.5f
                         activeHandle = when {
-                            hypot(p.x - l, p.y - t) < 70f -> 1
-                            hypot(p.x - r, p.y - t) < 70f -> 2
-                            hypot(p.x - l, p.y - b) < 70f -> 3
-                            hypot(p.x - r, p.y - b) < 70f -> 4
+                            hypot(p.x - l, p.y - t) < 64f -> 1
+                            hypot(p.x - r, p.y - t) < 64f -> 2
+                            hypot(p.x - l, p.y - b) < 64f -> 3
+                            hypot(p.x - r, p.y - b) < 64f -> 4
+                            hypot(p.x - midX, p.y - t) < 56f || (abs(p.y - t) < 42f && p.x in l..r) -> 6
+                            hypot(p.x - midX, p.y - b) < 56f || (abs(p.y - b) < 42f && p.x in l..r) -> 7
+                            hypot(p.x - l, p.y - midY) < 56f || (abs(p.x - l) < 42f && p.y in t..b) -> 8
+                            hypot(p.x - r, p.y - midY) < 56f || (abs(p.x - r) < 42f && p.y in t..b) -> 9
                             p.x in l..r && p.y in t..b -> 5
                             else -> 0
                         }
@@ -89,35 +105,40 @@ fun CropCanvasOverlay(
                     onDragCancel = { activeHandle = 0 },
                     onDrag = { change, drag ->
                         change.consume()
-                        val dx = drag.x / size.width
-                        val dy = drag.y / size.height
+                        val c = currentCrop
+                        val dx = drag.x / size.width.coerceAtLeast(1)
+                        val dy = drag.y / size.height.coerceAtLeast(1)
                         val next = when (activeHandle) {
-                            1 -> crop.copy(
-                                left = (crop.left + dx).coerceIn(0f, crop.right - 0.1f),
-                                top = (crop.top + dy).coerceIn(0f, crop.bottom - 0.1f)
+                            1 -> c.copy(
+                                left = (c.left + dx).coerceIn(0f, c.right - 0.1f),
+                                top = (c.top + dy).coerceIn(0f, c.bottom - 0.1f)
                             )
-                            2 -> crop.copy(
-                                right = (crop.right + dx).coerceIn(crop.left + 0.1f, 1f),
-                                top = (crop.top + dy).coerceIn(0f, crop.bottom - 0.1f)
+                            2 -> c.copy(
+                                right = (c.right + dx).coerceIn(c.left + 0.1f, 1f),
+                                top = (c.top + dy).coerceIn(0f, c.bottom - 0.1f)
                             )
-                            3 -> crop.copy(
-                                left = (crop.left + dx).coerceIn(0f, crop.right - 0.1f),
-                                bottom = (crop.bottom + dy).coerceIn(crop.top + 0.1f, 1f)
+                            3 -> c.copy(
+                                left = (c.left + dx).coerceIn(0f, c.right - 0.1f),
+                                bottom = (c.bottom + dy).coerceIn(c.top + 0.1f, 1f)
                             )
-                            4 -> crop.copy(
-                                right = (crop.right + dx).coerceIn(crop.left + 0.1f, 1f),
-                                bottom = (crop.bottom + dy).coerceIn(crop.top + 0.1f, 1f)
+                            4 -> c.copy(
+                                right = (c.right + dx).coerceIn(c.left + 0.1f, 1f),
+                                bottom = (c.bottom + dy).coerceIn(c.top + 0.1f, 1f)
                             )
                             5 -> {
-                                val w = crop.right - crop.left
-                                val h = crop.bottom - crop.top
-                                val nl = (crop.left + dx).coerceIn(0f, 1f - w)
-                                val nt = (crop.top + dy).coerceIn(0f, 1f - h)
-                                crop.copy(left = nl, top = nt, right = nl + w, bottom = nt + h)
+                                val w = c.right - c.left
+                                val h = c.bottom - c.top
+                                val nl = (c.left + dx).coerceIn(0f, 1f - w)
+                                val nt = (c.top + dy).coerceIn(0f, 1f - h)
+                                c.copy(left = nl, top = nt, right = nl + w, bottom = nt + h)
                             }
-                            else -> crop
+                            6 -> c.copy(top = (c.top + dy).coerceIn(0f, c.bottom - 0.1f))
+                            7 -> c.copy(bottom = (c.bottom + dy).coerceIn(c.top + 0.1f, 1f))
+                            8 -> c.copy(left = (c.left + dx).coerceIn(0f, c.right - 0.1f))
+                            9 -> c.copy(right = (c.right + dx).coerceIn(c.left + 0.1f, 1f))
+                            else -> c
                         }
-                        onChange(next)
+                        onCropUpdate(next)
                     }
                 )
             }
@@ -146,15 +167,23 @@ fun CropCanvasOverlay(
         // Crop border
         drawRect(EmeraldAccent, Offset(l, t), Size(w, h), style = Stroke(3.5f))
 
-        // 4 green corner handles + 4 edge handles
-        val handles = listOf(
-            Offset(l, t), Offset(r, t), Offset(l, b), Offset(r, b),
-            Offset((l + r) / 2f, t), Offset((l + r) / 2f, b), Offset(l, (t + b) / 2f), Offset(r, (t + b) / 2f)
-        )
-        handles.forEach { pt ->
-            drawCircle(EmeraldAccent, radius = 11f, center = pt)
-            drawCircle(Color.White, radius = 4f, center = pt)
+        // 4 green circular corner handles
+        listOf(Offset(l, t), Offset(r, t), Offset(l, b), Offset(r, b)).forEach { pt ->
+            drawCircle(EmeraldAccent, radius = 12f, center = pt)
+            drawCircle(Color.White, radius = 4.5f, center = pt)
         }
+
+        // 4 green pill edge handles (Top, Bottom, Left, Right) per Page 4
+        val pillLong = 34f
+        val pillShort = 12f
+        val midX = (l + r) * 0.5f
+        val midY = (t + b) * 0.5f
+        // Top & Bottom horizontal pills
+        drawRoundRect(EmeraldAccent, Offset(midX - pillLong / 2f, t - pillShort / 2f), Size(pillLong, pillShort), CornerRadius(6f))
+        drawRoundRect(EmeraldAccent, Offset(midX - pillLong / 2f, b - pillShort / 2f), Size(pillLong, pillShort), CornerRadius(6f))
+        // Left & Right vertical pills
+        drawRoundRect(EmeraldAccent, Offset(l - pillShort / 2f, midY - pillLong / 2f), Size(pillShort, pillLong), CornerRadius(6f))
+        drawRoundRect(EmeraldAccent, Offset(r - pillShort / 2f, midY - pillLong / 2f), Size(pillShort, pillLong), CornerRadius(6f))
     }
 }
 
@@ -169,7 +198,7 @@ fun CropServicePanel(
     onDirectSaveFrame: () -> Unit,
     onClose: () -> Unit
 ) {
-    var subMode by remember { mutableStateOf(0) } // 0=none, 1=canvas ratios, 2=adjust angle
+    var subMode by remember { mutableIntStateOf(0) } // 0=none, 1=canvas ratios, 2=adjust angle
     val dimW = ((crop.right - crop.left) * 1080).roundToInt()
     val dimH = ((crop.bottom - crop.top) * 1080).roundToInt()
 
@@ -202,7 +231,13 @@ fun CropServicePanel(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.spacedBy(6.dp)
             ) {
-                Text("$dimW × $dimH", style = MaterialTheme.typography.labelLarge)
+                Row(
+                    modifier = Modifier.clickable { subMode = if (subMode == 1) 0 else 1 },
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text("$dimW × $dimH", style = MaterialTheme.typography.labelLarge)
+                    Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Aspect Presets", modifier = Modifier.size(16.dp))
+                }
                 Icon(
                     Icons.Default.Download,
                     contentDescription = "Direct save to gallery",
@@ -277,11 +312,14 @@ fun CropServicePanel(
             }
         }
 
-        // Bottom Transform Tools: Flip, Mirror, Canvas, Adjust
+        // Bottom Transform Tools: Tight Fit, Flip, Mirror, Canvas, Adjust
         Row(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.SpaceEvenly
         ) {
+            CropToolButton("Tight Fit", Icons.Default.FitScreen, crop.left == 0f && crop.top == 0f && crop.right == 1f && crop.bottom == 1f) {
+                onUpdateCrop(crop.copy(left = 0f, top = 0f, right = 1f, bottom = 1f, fineAngleDeg = 0f))
+            }
             CropToolButton("Flip", Icons.Default.Flip, transform.flipHorizontal) {
                 onUpdateTransform(transform.copy(flipHorizontal = !transform.flipHorizontal))
             }
@@ -311,7 +349,7 @@ private fun CropToolButton(
             .clip(RoundedCornerShape(10.dp))
             .background(if (active) EmeraldAccent.copy(alpha = 0.16f) else Color.Transparent)
             .clickable(onClick = onClick)
-            .padding(horizontal = 14.dp, vertical = 8.dp)
+            .padding(horizontal = 10.dp, vertical = 8.dp)
     ) {
         Icon(icon, contentDescription = label, tint = if (active) EmeraldAccent else MaterialTheme.colorScheme.onSurface)
         Text(label, style = MaterialTheme.typography.labelSmall, color = if (active) EmeraldAccent else MaterialTheme.colorScheme.onSurface)
