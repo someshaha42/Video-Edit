@@ -22,6 +22,10 @@ inputs:
     description: "Test mode summary label"
     required: false
     default: "essential"
+  signing-mode:
+    description: "Signing mode: 'production' or 'ci-preview'"
+    required: false
+    default: "production"
 
 outputs:
   apk-artifact-name:
@@ -50,6 +54,7 @@ runs:
         set -euo pipefail
         RAW_APK="${{ inputs.apk-path }}"
         METADATA_FILE="${{ inputs.metadata-path }}"
+        SIGNING_MODE="${{ inputs.signing-mode }}"
 
         if [ ! -f "$RAW_APK" ]; then
           echo "::error::Expected signed release APK not found at $RAW_APK"
@@ -74,7 +79,15 @@ runs:
         fi
 
         APK_DIR=$(dirname "$RAW_APK")
-        APK_FILE_NAME="RenderStudio-v${VERSION_NAME}-${VERSION_CODE}-release.apk"
+        if [ "$SIGNING_MODE" = "ci-preview" ]; then
+          SUFFIX="ci-preview-release"
+          SIGNING_LABEL="Temporary CI Preview Key (Add GitHub Secrets for Play Store release)"
+        else
+          SUFFIX="release"
+          SIGNING_LABEL="Production Upload Keystore (verified)"
+        fi
+
+        APK_FILE_NAME="RenderStudio-v${VERSION_NAME}-${VERSION_CODE}-${SUFFIX}.apk"
         TARGET_APK="${APK_DIR}/${APK_FILE_NAME}"
 
         if [ "$RAW_APK" != "$TARGET_APK" ]; then
@@ -87,12 +100,12 @@ runs:
 
         if [ "${{ inputs.include-aab }}" = "true" ] && [ -f "${{ inputs.aab-path }}" ]; then
           AAB_DIR=$(dirname "${{ inputs.aab-path }}")
-          AAB_FILE_NAME="RenderStudio-v${VERSION_NAME}-${VERSION_CODE}-release.aab"
+          AAB_FILE_NAME="RenderStudio-v${VERSION_NAME}-${VERSION_CODE}-${SUFFIX}.aab"
           mv "${{ inputs.aab-path }}" "${AAB_DIR}/${AAB_FILE_NAME}"
           (cd "$AAB_DIR" && sha256sum "$AAB_FILE_NAME" > "${AAB_FILE_NAME}.sha256")
         fi
 
-        ARTIFACT_NAME="RenderStudio-v${VERSION_NAME}-${VERSION_CODE}-signed-release"
+        ARTIFACT_NAME="RenderStudio-v${VERSION_NAME}-${VERSION_CODE}-${SUFFIX}"
         {
           echo "apk_artifact_name=${ARTIFACT_NAME}"
           echo "apk_file_name=${APK_FILE_NAME}"
@@ -108,6 +121,7 @@ runs:
           echo "| Tests | \`${{ inputs.test-summary }}\` |"
           echo "| Version | \`v${VERSION_NAME} (${VERSION_CODE})\` |"
           echo "| Signed APK | \`${APK_FILE_NAME}\` (${APK_SIZE}) |"
+          echo "| Signing Mode | ${SIGNING_LABEL} |"
           echo "| Signature Verified | \`apksigner verify\` passed |"
           echo "| SHA-256 | \`${APK_SHA256}\` |"
         } >> "$GITHUB_STEP_SUMMARY"

@@ -196,7 +196,8 @@ jobs:
           java-version: "17"
           cache-read-only: ${{ steps.plan.outputs.cache_read_only }}
 
-      - name: "Pre-flight validate release signing secrets"
+      - name: "Prepare & validate release keystore"
+        id: signing
         if: ${{ steps.plan.outputs.build_release_apk == 'true' || steps.plan.outputs.build_aab == 'true' }}
         shell: bash
         env:
@@ -205,31 +206,50 @@ jobs:
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
           set -euo pipefail
-          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${STORE_PASSWORD:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
-            echo "::error::Missing required signing secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD)."
+          KEYSTORE_FILE="${RUNNER_TEMP}/my-upload-key.jks"
+          HAS_KS=$([ -n "${KEYSTORE_BASE64:-}" ] && echo 1 || echo 0)
+          HAS_SP=$([ -n "${STORE_PASSWORD:-}" ] && echo 1 || echo 0)
+          HAS_KP=$([ -n "${KEY_PASSWORD:-}" ] && echo 1 || echo 0)
+          SECRET_COUNT=$((HAS_KS + HAS_SP + HAS_KP))
+
+          if [ "$SECRET_COUNT" -eq 3 ]; then
+            printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$KEYSTORE_FILE"
+            if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias upload >/dev/null 2>&1; then
+              echo "::error::Keystore validation failed. Verify STORE_PASSWORD and ensure key alias 'upload' exists."
+              rm -f "$KEYSTORE_FILE"
+              exit 1
+            fi
+            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "mode=production" >> "$GITHUB_OUTPUT"
+          elif [ "$SECRET_COUNT" -eq 0 ] && [ "${{ steps.plan.outputs.publish_release }}" != "true" ]; then
+            echo "::warning::Signing secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are not set. Generating a temporary CI preview keystore so you can test and install this APK."
+            TEMP_PASS=$(tr -d '-' < /proc/sys/kernel/random/uuid)
+            echo "::add-mask::$TEMP_PASS"
+            keytool -genkeypair -noprompt \
+              -keystore "$KEYSTORE_FILE" \
+              -storetype PKCS12 \
+              -keyalg RSA -keysize 2048 -validity 365 \
+              -alias upload \
+              -storepass "$TEMP_PASS" \
+              -keypass "$TEMP_PASS" \
+              -dname "CN=RenderStudio CI Preview, OU=CI, O=RenderStudio, L=Unknown, ST=Unknown, C=US"
+            echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+            echo "EPHEMERAL_STORE_PASS=$TEMP_PASS" >> "$GITHUB_ENV"
+            echo "mode=ci-preview" >> "$GITHUB_OUTPUT"
+          else
+            echo "::error::Production signing secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD) are required for official releases or when partially configured."
             {
-              echo "### Release Signing Secrets Missing"
-              echo "Add \`KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\` under **Settings -> Secrets and variables -> Actions** (key alias must be \`upload\`)."
+              echo "### Release Signing Secrets Required"
+              echo "Add all three secrets (\`KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, \`KEY_PASSWORD\`) under **Settings -> Secrets and variables -> Actions** (key alias must be \`upload\`)."
             } >> "$GITHUB_STEP_SUMMARY"
             exit 1
           fi
 
-          KEYSTORE_FILE="${RUNNER_TEMP}/my-upload-key.jks"
-          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$KEYSTORE_FILE"
-
-          if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias upload >/dev/null 2>&1; then
-            echo "::error::Keystore validation failed. Verify STORE_PASSWORD and ensure key alias 'upload' exists."
-            rm -f "$KEYSTORE_FILE"
-            exit 1
-          fi
-
-          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
-
       - name: "Run essential tests & build Signed Release APK"
         shell: bash
         env:
-          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
-          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+          STORE_PASSWORD: ${{ steps.signing.outputs.mode == 'production' && secrets.STORE_PASSWORD || env.EPHEMERAL_STORE_PASS }}
+          KEY_PASSWORD: ${{ steps.signing.outputs.mode == 'production' && secrets.KEY_PASSWORD || env.EPHEMERAL_STORE_PASS }}
         run: |
           set -euo pipefail
           GRADLE_ARGS=()
@@ -268,6 +288,7 @@ jobs:
         with:
           include-aab: ${{ steps.plan.outputs.build_aab }}
           test-summary: "${{ steps.plan.outputs.run_tests == 'true' && steps.plan.outputs.test_mode || 'skipped' }}"
+          signing-mode: ${{ steps.signing.outputs.mode }}
 
       - name: "Cleanup temporary keystore"
         if: ${{ always() }}
