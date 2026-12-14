@@ -1,0 +1,281 @@
+name: "Reusable Android CI/CD Pipeline"
+
+on:
+  workflow_call:
+    inputs:
+      run_tests:
+        description: "Run Gradle JVM unit tests"
+        type: boolean
+        required: false
+        default: true
+      test_mode:
+        description: "Test scope: 'essential' (fast JVM engine tests) or 'full' (includes Robolectric)"
+        type: string
+        required: false
+        default: "essential"
+      build_release_apk:
+        description: "Build and verify signed Release APK"
+        type: boolean
+        required: false
+        default: true
+      build_aab:
+        description: "Build signed Release App Bundle (.aab)"
+        type: boolean
+        required: false
+        default: false
+      run_lint:
+        description: "Run full lintRelease (optional; lintVitalRelease already runs on release builds)"
+        type: boolean
+        required: false
+        default: false
+      publish_github_release:
+        description: "Publish signed release artifacts to GitHub Releases"
+        type: boolean
+        required: false
+        default: false
+      release_tag:
+        description: "Tag name used when publishing GitHub Release"
+        type: string
+        required: false
+        default: ""
+      cache_read_only:
+        description: "Disable Gradle cache writes (e.g., for pull requests)"
+        type: boolean
+        required: false
+        default: false
+      artifact_retention_days:
+        description: "GitHub artifact retention days"
+        type: number
+        required: false
+        default: 14
+      java_version:
+        description: "JDK version for Android Gradle Plugin"
+        type: string
+        required: false
+        default: "17"
+    secrets:
+      KEYSTORE_BASE64:
+        required: false
+      STORE_PASSWORD:
+        required: false
+      KEY_PASSWORD:
+        required: false
+    outputs:
+      apk_artifact_name:
+        description: "Uploaded signed APK artifact name"
+        value: ${{ jobs.build-and-verify.outputs.apk_artifact_name }}
+      apk_file_name:
+        description: "Versioned signed APK file name"
+        value: ${{ jobs.build-and-verify.outputs.apk_file_name }}
+      version_name:
+        description: "App versionName"
+        value: ${{ jobs.build-and-verify.outputs.version_name }}
+      version_code:
+        description: "App versionCode"
+        value: ${{ jobs.build-and-verify.outputs.version_code }}
+
+jobs:
+  build-and-verify:
+    name: "Test & Build (${{ inputs.build_release_apk && 'Signed Release' || 'PR Verify' }})"
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    outputs:
+      apk_artifact_name: ${{ steps.package-outputs.outputs.apk_artifact_name }}
+      apk_file_name: ${{ steps.package-outputs.outputs.apk_file_name }}
+      version_name: ${{ steps.package-outputs.outputs.version_name }}
+      version_code: ${{ steps.package-outputs.outputs.version_code }}
+      apk_sha256: ${{ steps.package-outputs.outputs.apk_sha256 }}
+
+    steps:
+      - name: "Checkout repository"
+        uses: actions/checkout@v4
+
+      - name: "Setup Android JDK & Gradle cache"
+        uses: ./.github/actions/setup-android-env
+        with:
+          java-version: ${{ inputs.java_version }}
+          cache-read-only: ${{ inputs.cache_read_only }}
+
+      - name: "Pre-flight validate release signing secrets"
+        if: ${{ inputs.build_release_apk || inputs.build_aab }}
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${STORE_PASSWORD:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
+            echo "::error::Missing required signing secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD)."
+            {
+              echo "### Release Signing Secrets Missing"
+              echo "Configure \`KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\` in **Repository Settings -> Secrets and variables -> Actions**."
+              echo "Note: \`app/build.gradle.kts\` expects key alias \`upload\`."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          KEYSTORE_FILE="${RUNNER_TEMP}/my-upload-key.jks"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$KEYSTORE_FILE"
+
+          if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias upload >/dev/null 2>&1; then
+            echo "::error::Keystore validation failed. Verify STORE_PASSWORD and ensure key alias 'upload' exists."
+            rm -f "$KEYSTORE_FILE"
+            exit 1
+          fi
+
+          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+
+      - name: "Run essential tests & build in single Gradle pass"
+        shell: bash
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          GRADLE_ARGS=()
+
+          if [ "${{ inputs.run_tests }}" = "true" ]; then
+            GRADLE_ARGS+=(":app:testDebugUnitTest")
+            if [ "${{ inputs.test_mode }}" != "full" ]; then
+              GRADLE_ARGS+=("--tests" "com.example.StudioEngineUnitTest" "--tests" "com.example.ExampleUnitTest")
+            fi
+          fi
+
+          if [ "${{ inputs.build_release_apk }}" = "true" ]; then
+            GRADLE_ARGS+=(":app:assembleRelease")
+          fi
+
+          if [ "${{ inputs.build_aab }}" = "true" ]; then
+            GRADLE_ARGS+=(":app:bundleRelease")
+          fi
+
+          if [ "${{ inputs.run_lint }}" = "true" ]; then
+            GRADLE_ARGS+=(":app:lintRelease")
+          fi
+
+          if [ "${#GRADLE_ARGS[@]}" -eq 0 ]; then
+            echo "No Gradle tasks requested; skipping."
+            exit 0
+          fi
+
+          echo "Executing: ./gradlew ${GRADLE_ARGS[*]} --no-daemon --stacktrace"
+          ./gradlew "${GRADLE_ARGS[@]}" --no-daemon --stacktrace
+
+      - name: "Verify APK signature & prepare release artifacts"
+        id: package-outputs
+        if: ${{ inputs.build_release_apk }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          RAW_APK="app/build/outputs/apk/release/app-release.apk"
+          METADATA_FILE="app/build/outputs/apk/release/output-metadata.json"
+
+          if [ ! -f "$RAW_APK" ]; then
+            echo "::error::Expected signed release APK not found at $RAW_APK"
+            exit 1
+          fi
+
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER_BIN=$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name "apksigner" | sort -V | tail -n 1 || true)
+          if [ -z "$APKSIGNER_BIN" ]; then
+            echo "::error::apksigner not found under $SDK_ROOT/build-tools"
+            exit 1
+          fi
+
+          "$APKSIGNER_BIN" verify --print-certs "$RAW_APK"
+
+          if [ -f "$METADATA_FILE" ]; then
+            VERSION_NAME=$(jq -r '.elements[0].versionName // "1.0"' "$METADATA_FILE")
+            VERSION_CODE=$(jq -r '.elements[0].versionCode // 1' "$METADATA_FILE")
+          else
+            VERSION_NAME="1.0"
+            VERSION_CODE="1"
+          fi
+
+          OUT_DIR="${RUNNER_TEMP}/release-artifacts"
+          mkdir -p "$OUT_DIR"
+
+          APK_FILE_NAME="RenderStudio-v${VERSION_NAME}-${VERSION_CODE}-release.apk"
+          cp "$RAW_APK" "${OUT_DIR}/${APK_FILE_NAME}"
+          (cd "$OUT_DIR" && sha256sum "$APK_FILE_NAME" > "${APK_FILE_NAME}.sha256")
+          APK_SHA256=$(awk '{print $1}' "${OUT_DIR}/${APK_FILE_NAME}.sha256")
+          APK_SIZE=$(du -h "${OUT_DIR}/${APK_FILE_NAME}" | awk '{print $1}')
+
+          if [ "${{ inputs.build_aab }}" = "true" ] && [ -f "app/build/outputs/bundle/release/app-release.aab" ]; then
+            AAB_FILE_NAME="RenderStudio-v${VERSION_NAME}-${VERSION_CODE}-release.aab"
+            cp "app/build/outputs/bundle/release/app-release.aab" "${OUT_DIR}/${AAB_FILE_NAME}"
+            (cd "$OUT_DIR" && sha256sum "$AAB_FILE_NAME" > "${AAB_FILE_NAME}.sha256")
+          fi
+
+          ARTIFACT_NAME="RenderStudio-v${VERSION_NAME}-${VERSION_CODE}-signed-release"
+          {
+            echo "apk_artifact_name=${ARTIFACT_NAME}"
+            echo "apk_file_name=${APK_FILE_NAME}"
+            echo "version_name=${VERSION_NAME}"
+            echo "version_code=${VERSION_CODE}"
+            echo "apk_sha256=${APK_SHA256}"
+            echo "out_dir=${OUT_DIR}"
+          } >> "$GITHUB_OUTPUT"
+
+          {
+            echo "### RenderStudio Build Summary"
+            echo "| Field | Value |"
+            echo "| :--- | :--- |"
+            echo "| Tests | \`${{ inputs.run_tests && inputs.test_mode || 'skipped' }}\` |"
+            echo "| Version | \`v${VERSION_NAME} (${VERSION_CODE})\` |"
+            echo "| Signed APK | \`${APK_FILE_NAME}\` (${APK_SIZE}) |"
+            echo "| Signature Verified | \`apksigner verify\` passed |"
+            echo "| SHA-256 | \`${APK_SHA256}\` |"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: "Cleanup temporary keystore"
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          rm -f "${RUNNER_TEMP}/my-upload-key.jks"
+
+      - name: "Upload Signed Release Artifact"
+        if: ${{ inputs.build_release_apk }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package-outputs.outputs.apk_artifact_name }}
+          path: ${{ steps.package-outputs.outputs.out_dir }}/*
+          retention-days: ${{ inputs.artifact_retention_days }}
+          if-no-files-found: error
+
+      - name: "Upload Unit Test Report on Failure"
+        if: ${{ failure() && inputs.run_tests }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report-${{ github.run_id }}
+          path: app/build/reports/tests/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  publish-release:
+    name: "Publish GitHub Release"
+    needs: build-and-verify
+    if: ${{ inputs.publish_github_release && inputs.build_release_apk }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    timeout-minutes: 5
+
+    steps:
+      - name: "Download Signed Release Artifacts"
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build-and-verify.outputs.apk_artifact_name }}
+          path: release-assets
+
+      - name: "Create GitHub Release"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.release_tag != '' && inputs.release_tag || format('v{0}-{1}', needs.build-and-verify.outputs.version_name, needs.build-and-verify.outputs.version_code) }}
+          name: "RenderStudio ${{ inputs.release_tag != '' && inputs.release_tag || format('v{0}', needs.build-and-verify.outputs.version_name) }}"
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          files: |
+            release-assets/*
