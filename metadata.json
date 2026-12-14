@@ -1,0 +1,6 @@
+{
+  "name": "RenderStudio",
+  "description": "Native Kotlin and OpenGL ES 3.2 video and photo rendering studio with multi-layer compositing, spline drawing, vector text, green screen, 3D warp, and lossless MediaCodec export.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

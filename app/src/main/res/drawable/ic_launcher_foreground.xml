@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Outer Studio Frame inside 66dp safe zone -->
+    <path
+        android:fillColor="#00E5A3"
+        android:pathData="M34,30 C30.7,30 28,32.7 28,36 L28,72 C28,75.3 30.7,78 34,78 L74,78 C77.3,78 80,75.3 80,72 L80,36 C80,32.7 77.3,30 74,30 Z M34,35 L74,35 C74.6,35 75,35.4 75,36 L75,72 C75,72.6 74.6,73 74,73 L34,73 C33.4,73 33,72.6 33,72 L33,36 C33,35.4 33.4,35 34,35 Z" />
+    <!-- Precision Play / Render Prism -->
+    <path
+        android:fillColor="#FF5E62"
+        android:pathData="M46,42 L67,54 L46,66 Z" />
+    <!-- Highlight corner node -->
+    <path
+        android:fillColor="#FFFFFF"
+        android:pathData="M67,38 A3,3 0 1,1 67,44 A3,3 0 1,1 67,38 Z" />
+</vector>
