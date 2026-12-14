@@ -1,10 +1,15 @@
 # RenderStudio CI/CD Setup Guide
 
-This repository uses an optimized, reusable GitHub Actions pipeline located in:
+This repository uses a single, reusable, production-ready GitHub Actions workflow backed by modular composite actions:
 
-- `.github/workflows/ci-cd.yml` — Main trigger workflow (PR checks, `main` pushes, `v*.*.*` tag releases, and manual dispatch).
-- `.github/workflows/reusable-android-ci.yml` — Reusable `workflow_call` pipeline for unit testing, signed APK builds, `apksigner` verification, and GitHub Release publishing.
-- `.github/actions/setup-android-env/action.yml` — Composite action for Temurin JDK 17, Gradle caching, `gradlew` permissions, and `debug.keystore` restoration.
+- `.github/workflows/ci-cd.yml` — Main & reusable workflow (`workflow_dispatch`, `workflow_call`, `push`, `pull_request`) that runs essential JVM unit tests, builds `:app:assembleRelease`, and uploads verified signed `.apk` artifacts.
+- `.github/actions/setup-android-env/action.yml` — Reusable action for Temurin JDK 17, Gradle caching, `gradlew` permissions, and `debug.keystore` restoration.
+- `.github/actions/verify-release-apk/action.yml` — Reusable action for `apksigner` signature verification, versioned APK naming, and `.sha256` checksum generation.
+
+## How to Trigger Build & Release
+
+1. Push this repository (including `.github/workflows/ci-cd.yml` and `.github/actions/`) to your GitHub **`main`** branch.
+2. In GitHub, open **Actions -> Build & Release Signed APK**, click **Run workflow** (or push to `main` / tag `v1.0.0`).
 
 ## Required GitHub Repository Secrets (Signed Release APK)
 
@@ -18,7 +23,7 @@ Add these 3 secrets in **GitHub Repository -> Settings -> Secrets and variables 
 | `STORE_PASSWORD` | Keystore store password |
 | `KEY_PASSWORD` | Key password for the `upload` key alias |
 
-### Generating a Upload Keystore (if you don't have one)
+### Generating an Upload Keystore (if needed)
 
 ```bash
 keytool -genkeypair -v \
@@ -39,6 +44,6 @@ base64 -i my-upload-key.jks | tr -d '\n'
 
 ## Optimization Highlights
 
-- **Zero redundant variant builds**: PRs run only fast JVM engine unit tests (`StudioEngineUnitTest`, `ExampleUnitTest`) without packaging an APK. Release runs combine essential tests and `:app:assembleRelease` in a single Gradle invocation (`--no-daemon`) with Gradle build & configuration caching.
+- **Zero redundant builds**: PRs run only essential JVM engine unit tests (`StudioEngineUnitTest`, `ExampleUnitTest`). Release runs combine essential unit tests and `:app:assembleRelease` in a single Gradle invocation (`--no-daemon`) with Gradle build & configuration caching.
 - **No unnecessary heavy suites by default**: Instrumented emulator tests, `assembleDebug`, heavy `lintDebug`/`lintRelease`, and Robolectric SDK downloads are skipped in `essential` mode (available on demand via `workflow_dispatch`).
-- **Pre-flight & post-build safety**: Validates keystore secrets and `upload` alias before Gradle runs, verifies the final APK using `apksigner verify`, and produces `.sha256` checksums.
+- **Pre-flight & post-build verification**: Validates keystore secrets and the `upload` alias before Gradle runs, verifies the built APK with `apksigner verify`, and outputs `.sha256` checksums.

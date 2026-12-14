@@ -1,0 +1,113 @@
+name: "Verify & Package Signed Release APK"
+description: "Verifies APK signature with apksigner, renames with version metadata, generates SHA-256, and writes build summary."
+
+inputs:
+  apk-path:
+    description: "Path to built release APK"
+    required: false
+    default: "app/build/outputs/apk/release/app-release.apk"
+  metadata-path:
+    description: "Path to output-metadata.json"
+    required: false
+    default: "app/build/outputs/apk/release/output-metadata.json"
+  aab-path:
+    description: "Optional path to built release AAB"
+    required: false
+    default: "app/build/outputs/bundle/release/app-release.aab"
+  include-aab:
+    description: "Whether to package AAB if present"
+    required: false
+    default: "false"
+  test-summary:
+    description: "Test mode summary label"
+    required: false
+    default: "essential"
+
+outputs:
+  apk-artifact-name:
+    description: "Artifact name for upload-artifact"
+    value: ${{ steps.verify.outputs.apk_artifact_name }}
+  apk-file-name:
+    description: "Versioned signed APK filename"
+    value: ${{ steps.verify.outputs.apk_file_name }}
+  version-name:
+    description: "App versionName"
+    value: ${{ steps.verify.outputs.version_name }}
+  version-code:
+    description: "App versionCode"
+    value: ${{ steps.verify.outputs.version_code }}
+  apk-sha256:
+    description: "SHA-256 checksum of signed APK"
+    value: ${{ steps.verify.outputs.apk_sha256 }}
+
+runs:
+  using: "composite"
+  steps:
+    - name: "Verify APK signature & prepare versioned release output"
+      id: verify
+      shell: bash
+      run: |
+        set -euo pipefail
+        RAW_APK="${{ inputs.apk-path }}"
+        METADATA_FILE="${{ inputs.metadata-path }}"
+
+        if [ ! -f "$RAW_APK" ]; then
+          echo "::error::Expected signed release APK not found at $RAW_APK"
+          exit 1
+        fi
+
+        SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+        APKSIGNER_BIN=$(find "$SDK_ROOT/build-tools" -maxdepth 2 -name "apksigner" | sort -V | tail -n 1 || true)
+        if [ -z "$APKSIGNER_BIN" ]; then
+          echo "::error::apksigner not found under $SDK_ROOT/build-tools"
+          exit 1
+        fi
+
+        "$APKSIGNER_BIN" verify --print-certs "$RAW_APK"
+
+        if [ -f "$METADATA_FILE" ]; then
+          VERSION_NAME=$(jq -r '.elements[0].versionName // "1.0"' "$METADATA_FILE")
+          VERSION_CODE=$(jq -r '.elements[0].versionCode // 1' "$METADATA_FILE")
+        else
+          VERSION_NAME="1.0"
+          VERSION_CODE="1"
+        fi
+
+        APK_DIR=$(dirname "$RAW_APK")
+        APK_FILE_NAME="RenderStudio-v${VERSION_NAME}-${VERSION_CODE}-release.apk"
+        TARGET_APK="${APK_DIR}/${APK_FILE_NAME}"
+
+        if [ "$RAW_APK" != "$TARGET_APK" ]; then
+          mv "$RAW_APK" "$TARGET_APK"
+        fi
+
+        (cd "$APK_DIR" && sha256sum "$APK_FILE_NAME" > "${APK_FILE_NAME}.sha256")
+        APK_SHA256=$(awk '{print $1}' "${APK_DIR}/${APK_FILE_NAME}.sha256")
+        APK_SIZE=$(du -h "$TARGET_APK" | awk '{print $1}')
+
+        if [ "${{ inputs.include-aab }}" = "true" ] && [ -f "${{ inputs.aab-path }}" ]; then
+          AAB_DIR=$(dirname "${{ inputs.aab-path }}")
+          AAB_FILE_NAME="RenderStudio-v${VERSION_NAME}-${VERSION_CODE}-release.aab"
+          mv "${{ inputs.aab-path }}" "${AAB_DIR}/${AAB_FILE_NAME}"
+          (cd "$AAB_DIR" && sha256sum "$AAB_FILE_NAME" > "${AAB_FILE_NAME}.sha256")
+        fi
+
+        ARTIFACT_NAME="RenderStudio-v${VERSION_NAME}-${VERSION_CODE}-signed-release"
+        {
+          echo "apk_artifact_name=${ARTIFACT_NAME}"
+          echo "apk_file_name=${APK_FILE_NAME}"
+          echo "version_name=${VERSION_NAME}"
+          echo "version_code=${VERSION_CODE}"
+          echo "apk_sha256=${APK_SHA256}"
+        } >> "$GITHUB_OUTPUT"
+
+        {
+          echo "### RenderStudio Build Summary"
+          echo "| Field | Value |"
+          echo "| :--- | :--- |"
+          echo "| Tests | \`${{ inputs.test-summary }}\` |"
+          echo "| Version | \`v${VERSION_NAME} (${VERSION_CODE})\` |"
+          echo "| Signed APK | \`${APK_FILE_NAME}\` (${APK_SIZE}) |"
+          echo "| Signature Verified | \`apksigner verify\` passed |"
+          echo "| SHA-256 | \`${APK_SHA256}\` |"
+        } >> "$GITHUB_STEP_SUMMARY"

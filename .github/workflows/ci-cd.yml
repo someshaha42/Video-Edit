@@ -1,4 +1,4 @@
-name: "RenderStudio CI/CD"
+name: "Build & Release Signed APK"
 
 on:
   push:
@@ -32,7 +32,7 @@ on:
           - "essential"
           - "full"
       run_tests:
-        description: "Run JVM unit tests before packaging"
+        description: "Run essential JVM unit tests"
         type: boolean
         required: false
         default: true
@@ -47,7 +47,7 @@ on:
         required: false
         default: false
       run_lint:
-        description: "Run full lintRelease check"
+        description: "Run full lintRelease (optional)"
         type: boolean
         required: false
         default: false
@@ -57,39 +57,269 @@ on:
         required: false
         default: false
 
+  workflow_call:
+    inputs:
+      test_mode:
+        description: "Test scope: 'essential' or 'full'"
+        type: string
+        required: false
+        default: "essential"
+      run_tests:
+        description: "Run JVM unit tests"
+        type: boolean
+        required: false
+        default: true
+      build_release_apk:
+        description: "Build & verify signed Release APK"
+        type: boolean
+        required: false
+        default: true
+      build_aab:
+        description: "Build signed Release App Bundle (.aab)"
+        type: boolean
+        required: false
+        default: false
+      run_lint:
+        description: "Run full lintRelease"
+        type: boolean
+        required: false
+        default: false
+      create_github_release:
+        description: "Publish a GitHub Release with attached APK"
+        type: boolean
+        required: false
+        default: false
+      release_tag:
+        description: "Explicit tag name for GitHub Release"
+        type: string
+        required: false
+        default: ""
+    secrets:
+      KEYSTORE_BASE64:
+        required: false
+      STORE_PASSWORD:
+        required: false
+      KEY_PASSWORD:
+        required: false
+    outputs:
+      apk_artifact_name:
+        description: "Uploaded signed APK artifact name"
+        value: ${{ jobs.build-and-verify.outputs.apk_artifact_name }}
+      apk_file_name:
+        description: "Versioned signed APK file name"
+        value: ${{ jobs.build-and-verify.outputs.apk_file_name }}
+      version_name:
+        description: "App versionName"
+        value: ${{ jobs.build-and-verify.outputs.version_name }}
+      version_code:
+        description: "App versionCode"
+        value: ${{ jobs.build-and-verify.outputs.version_code }}
+
 concurrency:
   group: "${{ github.workflow }}-${{ github.ref }}"
   cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
 
 jobs:
-  pr-verify:
-    name: "PR Essential Verification"
-    if: ${{ github.event_name == 'pull_request' }}
+  build-and-verify:
+    name: "Test & Build Signed APK"
+    runs-on: ubuntu-latest
     permissions:
       contents: read
-    uses: ./.github/workflows/reusable-android-ci.yml
-    with:
-      run_tests: true
-      test_mode: "essential"
-      build_release_apk: false
-      build_aab: false
-      run_lint: false
-      publish_github_release: false
-      cache_read_only: true
+    timeout-minutes: 20
+    outputs:
+      apk_artifact_name: ${{ steps.package.outputs.apk-artifact-name }}
+      apk_file_name: ${{ steps.package.outputs.apk-file-name }}
+      version_name: ${{ steps.package.outputs.version-name }}
+      version_code: ${{ steps.package.outputs.version-code }}
+      publish_release: ${{ steps.plan.outputs.publish_release }}
+      release_tag: ${{ steps.plan.outputs.release_tag }}
+      build_release_apk: ${{ steps.plan.outputs.build_release_apk }}
 
-  release-pipeline:
-    name: "Build & Release Pipeline"
-    if: ${{ github.event_name != 'pull_request' }}
+    steps:
+      - name: "Resolve build & test plan"
+        id: plan
+        shell: bash
+        run: |
+          set -euo pipefail
+          EVENT="${{ github.event_name }}"
+          if [ "$EVENT" = "pull_request" ]; then
+            RUN_TESTS="true"
+            TEST_MODE="essential"
+            BUILD_APK="false"
+            BUILD_AAB="false"
+            RUN_LINT="false"
+            PUBLISH_RELEASE="false"
+            RELEASE_TAG=""
+            CACHE_RO="true"
+          elif [ "$EVENT" = "workflow_dispatch" ] || [ "$EVENT" = "workflow_call" ]; then
+            RUN_TESTS="${{ inputs.run_tests }}"
+            TEST_MODE="${{ inputs.test_mode }}"
+            BUILD_APK="${{ inputs.build_release_apk }}"
+            BUILD_AAB="${{ inputs.build_aab }}"
+            RUN_LINT="${{ inputs.run_lint }}"
+            PUBLISH_RELEASE="${{ inputs.create_github_release }}"
+            RELEASE_TAG="${{ inputs.release_tag }}"
+            CACHE_RO="false"
+          else
+            RUN_TESTS="true"
+            TEST_MODE="essential"
+            BUILD_APK="true"
+            BUILD_AAB="false"
+            RUN_LINT="false"
+            CACHE_RO="false"
+            if [[ "${{ github.ref }}" == refs/tags/v* ]]; then
+              PUBLISH_RELEASE="true"
+              RELEASE_TAG="${{ github.ref_name }}"
+            else
+              PUBLISH_RELEASE="false"
+              RELEASE_TAG=""
+            fi
+          fi
+
+          {
+            echo "run_tests=${RUN_TESTS}"
+            echo "test_mode=${TEST_MODE}"
+            echo "build_release_apk=${BUILD_APK}"
+            echo "build_aab=${BUILD_AAB}"
+            echo "run_lint=${RUN_LINT}"
+            echo "publish_release=${PUBLISH_RELEASE}"
+            echo "release_tag=${RELEASE_TAG}"
+            echo "cache_read_only=${CACHE_RO}"
+          } >> "$GITHUB_OUTPUT"
+
+      - name: "Checkout repository"
+        uses: actions/checkout@v4
+
+      - name: "Setup Android JDK & Gradle cache"
+        uses: ./.github/actions/setup-android-env
+        with:
+          java-version: "17"
+          cache-read-only: ${{ steps.plan.outputs.cache_read_only }}
+
+      - name: "Pre-flight validate release signing secrets"
+        if: ${{ steps.plan.outputs.build_release_apk == 'true' || steps.plan.outputs.build_aab == 'true' }}
+        shell: bash
+        env:
+          KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          if [ -z "${KEYSTORE_BASE64:-}" ] || [ -z "${STORE_PASSWORD:-}" ] || [ -z "${KEY_PASSWORD:-}" ]; then
+            echo "::error::Missing required signing secrets (KEYSTORE_BASE64, STORE_PASSWORD, KEY_PASSWORD)."
+            {
+              echo "### Release Signing Secrets Missing"
+              echo "Add \`KEYSTORE_BASE64\`, \`STORE_PASSWORD\`, and \`KEY_PASSWORD\` under **Settings -> Secrets and variables -> Actions** (key alias must be \`upload\`)."
+            } >> "$GITHUB_STEP_SUMMARY"
+            exit 1
+          fi
+
+          KEYSTORE_FILE="${RUNNER_TEMP}/my-upload-key.jks"
+          printf '%s' "$KEYSTORE_BASE64" | tr -d '\r\n' | base64 --decode > "$KEYSTORE_FILE"
+
+          if ! keytool -list -keystore "$KEYSTORE_FILE" -storepass "$STORE_PASSWORD" -alias upload >/dev/null 2>&1; then
+            echo "::error::Keystore validation failed. Verify STORE_PASSWORD and ensure key alias 'upload' exists."
+            rm -f "$KEYSTORE_FILE"
+            exit 1
+          fi
+
+          echo "KEYSTORE_PATH=$KEYSTORE_FILE" >> "$GITHUB_ENV"
+
+      - name: "Run essential tests & build Signed Release APK"
+        shell: bash
+        env:
+          STORE_PASSWORD: ${{ secrets.STORE_PASSWORD }}
+          KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          GRADLE_ARGS=()
+
+          if [ "${{ steps.plan.outputs.run_tests }}" = "true" ]; then
+            GRADLE_ARGS+=(":app:testDebugUnitTest")
+            if [ "${{ steps.plan.outputs.test_mode }}" != "full" ]; then
+              GRADLE_ARGS+=("--tests" "com.example.StudioEngineUnitTest" "--tests" "com.example.ExampleUnitTest")
+            fi
+          fi
+
+          if [ "${{ steps.plan.outputs.build_release_apk }}" = "true" ]; then
+            GRADLE_ARGS+=(":app:assembleRelease")
+          fi
+
+          if [ "${{ steps.plan.outputs.build_aab }}" = "true" ]; then
+            GRADLE_ARGS+=(":app:bundleRelease")
+          fi
+
+          if [ "${{ steps.plan.outputs.run_lint }}" = "true" ]; then
+            GRADLE_ARGS+=(":app:lintRelease")
+          fi
+
+          if [ "${#GRADLE_ARGS[@]}" -eq 0 ]; then
+            echo "No Gradle tasks requested; skipping."
+            exit 0
+          fi
+
+          echo "Executing: ./gradlew ${GRADLE_ARGS[*]} --no-daemon --stacktrace"
+          ./gradlew "${GRADLE_ARGS[@]}" --no-daemon --stacktrace
+
+      - name: "Verify APK signature & checksum"
+        id: package
+        if: ${{ steps.plan.outputs.build_release_apk == 'true' }}
+        uses: ./.github/actions/verify-release-apk
+        with:
+          include-aab: ${{ steps.plan.outputs.build_aab }}
+          test-summary: "${{ steps.plan.outputs.run_tests == 'true' && steps.plan.outputs.test_mode || 'skipped' }}"
+
+      - name: "Cleanup temporary keystore"
+        if: ${{ always() }}
+        shell: bash
+        run: |
+          rm -f "${RUNNER_TEMP}/my-upload-key.jks"
+
+      - name: "Upload Signed Release APK"
+        if: ${{ steps.plan.outputs.build_release_apk == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: ${{ steps.package.outputs.apk-artifact-name }}
+          path: |
+            app/build/outputs/apk/release/*.apk
+            app/build/outputs/apk/release/*.sha256
+            app/build/outputs/bundle/release/*.aab
+            app/build/outputs/bundle/release/*.sha256
+          retention-days: 14
+          if-no-files-found: error
+
+      - name: "Upload Unit Test Report on Failure"
+        if: ${{ failure() && steps.plan.outputs.run_tests == 'true' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: unit-test-report-${{ github.run_id }}
+          path: app/build/reports/tests/
+          retention-days: 7
+          if-no-files-found: ignore
+
+  publish-release:
+    name: "Publish GitHub Release"
+    needs: build-and-verify
+    if: ${{ needs.build-and-verify.outputs.publish_release == 'true' && needs.build-and-verify.outputs.build_release_apk == 'true' }}
+    runs-on: ubuntu-latest
     permissions:
       contents: write
-    uses: ./.github/workflows/reusable-android-ci.yml
-    with:
-      run_tests: ${{ github.event_name == 'workflow_dispatch' && inputs.run_tests || github.event_name != 'workflow_dispatch' }}
-      test_mode: ${{ github.event_name == 'workflow_dispatch' && inputs.test_mode || 'essential' }}
-      build_release_apk: ${{ github.event_name == 'workflow_dispatch' && inputs.build_release_apk || github.event_name != 'workflow_dispatch' }}
-      build_aab: ${{ github.event_name == 'workflow_dispatch' && inputs.build_aab || false }}
-      run_lint: ${{ github.event_name == 'workflow_dispatch' && inputs.run_lint || false }}
-      publish_github_release: ${{ startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && inputs.create_github_release) }}
-      release_tag: ${{ startsWith(github.ref, 'refs/tags/') && github.ref_name || '' }}
-      cache_read_only: false
-    secrets: inherit
+    timeout-minutes: 5
+
+    steps:
+      - name: "Download Signed Release APK"
+        uses: actions/download-artifact@v4
+        with:
+          name: ${{ needs.build-and-verify.outputs.apk-artifact-name }}
+          path: release-assets
+
+      - name: "Create GitHub Release"
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ needs.build-and-verify.outputs.release_tag != '' && needs.build-and-verify.outputs.release_tag || format('v{0}-{1}', needs.build-and-verify.outputs.version_name, needs.build-and-verify.outputs.version_code) }}
+          name: "RenderStudio ${{ needs.build-and-verify.outputs.release_tag != '' && needs.build-and-verify.outputs.release_tag || format('v{0}', needs.build-and-verify.outputs.version_name) }}"
+          generate_release_notes: true
+          draft: false
+          prerelease: false
+          files: |
+            release-assets/*
